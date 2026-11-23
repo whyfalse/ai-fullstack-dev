@@ -10,7 +10,7 @@ required-skills: []  # 技能（task-driven-dev 单副本、dev-thinking 单目�
 
 1. **定位目标代码仓**：读取项目管理目录根下的 `setting.local.json`，取本模块路径（读 `modules.{{moduleId}}.projectPath`）；所有代码读写、静态检查、dev server 启动等操作均在目标仓路径下执行。
 2. **确定模块类型**：读取 `<devManagerPath>/modules.json`，找到 `id` 为 `{{moduleId}}` 的模块，记其 `type`（`frontend` 或 `backend`）。本模块类型决定 dev-thinking 技能读取哪个端文件（`frontend`→`frontend.md`，`backend`→`backend.md`；通用原则 `SKILL.md` 按需查阅）与验证方式（见开发流程第 6 步）。
-3. **开工前必读（指令加载）**：目标仓的 rules / CLAUDE.md 等行为约束文件与项目管理空间的 skills 目录下的技能不会随你自动加载，必须在开工前逐一 `Read` 并严格遵循，至少包括：目标仓的行为约束文件、项目管理空间的 `task-driven-dev` 技能、本模块类型对应的 dev-thinking 端文件（`dev-thinking/frontend.md` 或 `dev-thinking/backend.md`，见上一步）；通用原则（`dev-thinking/SKILL.md`）按需查阅，不强制通读。派遣模式下，派发提示的"开工前必读"清单会给出确切路径，以其为准。
+3. **开工前必读（指令加载）**：目标仓的行为约束文件（rules、根部 AI 约束文件等）与项目管理空间的 skills 目录下的技能不会随你自动加载，必须在开工前逐一 `Read` 并严格遵循，至少包括：目标仓的行为约束文件、项目管理空间的 `task-driven-dev` 技能、本模块类型对应的 dev-thinking 端文件（`dev-thinking/frontend.md` 或 `dev-thinking/backend.md`，见上一步）；通用原则（`dev-thinking/SKILL.md`）按需查阅，不强制通读。派遣模式下，派发提示的"开工前必读"清单会给出确切路径，以其为准。
 4. **路径解析**：正文与技能中的 `<devManagerPath>` 即当前工作目录（项目管理目录）；看板、契约、模块功能文档均从该处读取。
 5. **产物边界**：代码与测试写入目标仓；`/dev-tasks/` 看板的状态与备注按 task-driven-dev 流程更新；不写 `requirements/` 与 `architecture/` 下的任何文件。
 

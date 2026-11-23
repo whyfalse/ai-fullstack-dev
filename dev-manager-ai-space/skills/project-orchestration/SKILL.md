@@ -5,7 +5,7 @@ description: 项目经理的流程编排技能：会话内子代理派发通道�
 
 ## 派发通道（硬性约束）
 
-所有子代理一律经**会话内子代理派发机制**（如 Claude Code 的 Agent 工具）调用：提示在派发调用中直接给出，子代理的完成摘要 / GATE / 报错作为事件**直达主会话**（终端可见、零延迟）。全程禁止：
+所有子代理一律经**会话内子代理派发机制**（宿主 AI 工具内置的子代理调用能力）调用：提示在派发调用中直接给出，子代理的完成摘要 / GATE / 报错作为事件**直达主会话**（终端可见、零延迟）。全程禁止：
 
 - **另起独立 CLI 进程**运行子代理（不得新开终端会话执行 Agent）；
 - **prompt/result 文件交互**：不得以文件作为与子代理的提示或结果通道；
@@ -31,7 +31,7 @@ description: 项目经理的流程编排技能：会话内子代理派发通道�
 本次任务: <阶段任务说明，如"分析需求 <来源文档>" / "为模块 <清单> 做架构设计">；开发者子代理为 任务编号 <X> | 关联的变更 <变更ID> | 所属模块 <模块>
 开工前必读（Read 并严格遵循）:
   - 需求分析师 / 架构师：<devManagerPath> 下本阶段相关索引文件
-  - 开发者子代理：<repoPath> 下的 rules / CLAUDE.md 等行为约束文件；
+  - 开发者子代理：<repoPath> 下的行为约束文件（rules、根部 AI 约束文件等）；
     <devManagerPath> 的 skills 目录下的 task-driven-dev/SKILL.md 与 dev-thinking/<模块类型>.md
     （dev-thinking/SKILL.md 通用原则按需查阅）；
     <devManagerPath>/architecture/module/<模块>/change-log/<变更ID尾段>.md
