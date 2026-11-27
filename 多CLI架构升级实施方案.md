@@ -74,7 +74,7 @@
 ### 3.1 Manager CLI（manager 脚本 + psmux）
 
 **做**：
-- `manager start`：启动 psmux session、拉起 Orchestrator 窗口、注册事件 hooks、attach 终端。
+- `manager start`：启动 psmux session、拉起 Orchestrator 窗口、attach 终端。
 - 开发者 CLI 生命周期：`dev-start`（在指定目录以指定命令启动）、`dev-stop`（销毁）、`attach`（切换进入）。
 - `status`：汇总所有 CLI 窗口存活状态、任务状态、静默时长。
 - 监控与提醒：psmux 通用信号（静默/活动/铃振/pane 死亡）→ Windows 气泡通知 + psmux 状态栏消息；只提示"哪个 CLI 需要关注"，不含审批内容。
@@ -112,17 +112,18 @@
 ### 4.1 安装与运行时布局
 
 - 脚本位置：项目管理目录根 `manager`（bash，单文件，UTF-8）。由初始化流程从模板源 `init-templates/manager脚本模板/manager` 复制生成。
-- psmux session 名 = 项目目录名；窗口命名：`orchestrator`、`<moduleId>`（每模块同时最多一个开发窗口，由编排状态机"逐变更推进、变更内模块并行"保证）。
+- psmux session 名 = 项目目录名（非 ASCII 时回退 `cli-manager-<路径 md5 前6位>`，避免多个中文目录项目共用固定名互相污染）；窗口命名：`orchestrator`、`<moduleId>`（每模块同时最多一个开发窗口，由编排状态机"逐变更推进、变更内模块并行"保证）。
 - 运行时目录 `.cli-manager/`（初始化时加入 `.gitignore`，不入库）：
   ```
   .cli-manager/
-  ├── hooks.log        # pane-died 等钩子事件日志（钩子无法归因窗口，仅事件记录）
+  ├── pipe-receiver.sh           # pipe-pane 接收端（manager start 自动生成）
+  ├── orchestrator-bootstrap.cmd # 编排者窗口引导批处理（manager start 自动生成）
   └── dispatch/<派发ID>/
       ├── state        # key=value：STATUS/MODULE/TASK/WINDOW/RESULT/STARTED/ALERTED
-      ├── prompt.md    # Orchestrator 写入的完整任务上下文
+      ├── prompt.md    # Orchestrator 写入的完整任务上下文（<派发ID> 占位符由 dev-start 替换）
       ├── result.md    # 开发者写入的完成摘要（dev-done 的 --result-file 指向此）
       ├── output.log   # pipe-pane 捕获的窗口输出流（静默看护的数据源）
-      └── bootstrap.sh # dev-start 生成：注入派发环境变量后 exec CLI 启动命令
+      └── bootstrap.cmd # dev-start 生成：cwd=业务仓 + 派发环境变量 + CLI 启动命令（cmd.exe /c + 8.3 短路径）
   ```
   派发提示词文件由 Orchestrator 写入 `.cli-manager/dispatch/<派发ID>/prompt.md`（派发ID 由 `manager dev-start` 返回，Orchestrator 先建目录再传 `--prompt-file`；实施时也可由 dev-start 建目录、Orchestrator 后写文件，二选一，以实施时最简为准）。
 - 派发ID 格式：`dev-<moduleId>-<YYYYMMDD>-<HHmmss>`（纯 ASCII，规避中文通道名问题）。
@@ -131,29 +132,28 @@
 
 | 命令 | 调用方 | 作用 |
 |---|---|---|
-| `manager start` | 用户 | 幂等：确保 psmux server 与 session 存在（不存在则 `new-session -d -s <项目名> -c <manager目录>`）；`orchestrator` 窗口不存在则创建（见 4.4）；注册全局 hooks（4.5）；配置状态栏；最后 attach。已存在则只 attach |
+| `manager start` | 用户 | 幂等：确保 psmux server 与 session 存在（不存在则 `new-session -d -s <项目名> -c <manager目录>`，随后清理其自带的默认初始窗口）；`orchestrator` 窗口不存在则创建（见 4.4）；配置状态栏；最后 attach。已存在则只 attach |
 | `manager status` | 用户 / Orchestrator | 输出表：窗口 / 模块 / 任务 / 派发ID / 状态(running/waiting-input/done/failed/aborted) / 窗口存活 / 静默秒数 |
 | `manager attach <orchestrator\|moduleId>` | 用户 | 将当前 attached 客户端切到对应窗口（`select-window -t <session>:<name>`） |
-| `manager dev-start --module <id> --repo <绝对路径> --cmd "<CLI启动命令>" --prompt-file <绝对路径> --task <任务编号>` | Orchestrator | 校验同模块窗口不存在（存在则报错退出，由 Orchestrator 处置）→ 生成派发ID、建 state（STATUS=running）→ 生成派发目录 `bootstrap.sh`（写入派发环境变量后 `exec <CLI启动命令> '<引导提示>'`）→ `psmux new-window -t <session> -n <moduleId> -c <repoPath> -d -- "bash <bootstrap的/mnt路径>"`（单字符串、无引号参数——实证唯一可靠形态）→ `psmux pipe-pane -t <窗口> "bash <pipe-receiver的D:/路径> <派发目录>/output.log"` 捕获输出流 → 后台拉起 `manager watch` → stdout 输出派发ID |
+| `manager dev-start --module <id> --repo <绝对路径> --cmd "<CLI启动命令>" --prompt-file <绝对路径> --task <任务编号>` | Orchestrator | 校验同模块窗口不存在（存在则报错退出，由 Orchestrator 处置）→ 生成派发ID、复制 prompt.md 并替换 `<派发ID>` 占位符 → 先开窗后写 state（反序会把"窗口未建"误判为崩溃）→ 生成派发目录 `bootstrap.cmd`（`cd /d <repo>` + 派发环境变量 + 清除 NoDefaultCurrentDirectoryInExePath + `<CLI启动命令> "<引导提示>"`）→ `psmux new-window -t <session> -n <moduleId> -c <repoPath> -d -- "cmd.exe /c <bootstrap.cmd 的 8.3 短路径>"`（单字符串、无引号参数——实证唯一可靠形态）→ `psmux pipe-pane -t <窗口> "bash <pipe-receiver的D:/路径> <派发目录>/output.log"` 捕获输出流 → 后台拉起 `manager watch` → stdout 输出派发ID |
 | `manager dev-done --dispatch <派发ID> [--result-file <绝对路径>]` | 开发者 CLI（在业务仓内以绝对路径调用：`bash <managerPath>/manager dev-done ...`） | 校验 state 存在且 STATUS=running → 写 STATUS=done、RESULT → `psmux wait-for -S <派发ID>` 发信号 → 气泡通知用户"模块 X 任务完成" |
 | `manager wait --dispatch <派发ID> [--timeout <秒>]` | Orchestrator（后台 Bash） | 1 秒轮询循环：查 state（done/failed/aborted → 返回对应退出码并打印 result 摘要路径）；STATUS=running 且窗口已从 `list-windows` 消失 → 返回**崩溃**（CLI 未写完成状态即退出，实证可靠，demo T4）。退出码：0=done，1=failed/aborted，2=崩溃，3=state 丢失，4=超时。（实证：psmux `wait-for` 无超时阻塞形态，轮询为准；state 文件是完成事实的唯一来源） |
-| `manager dev-stop --module <id>` | 用户 / Orchestrator | `psmux kill-window` → state 置 aborted → 发信号（wait 方收到失败） |
+| `manager dev-stop --module <id>` | 用户 / Orchestrator | state 先置 aborted（反序会留毫秒级竞态——等待方把用户主动终止误判为崩溃）→ 发信号 → `psmux kill-window`（wait 方按 abort 收敛） |
 | `manager stop` | 用户 | confirm-after 提示后杀整个 session |
-| `manager _on-pane-died`（无参数） | psmux hook（内部） | 实证：pane-died 触发时 `#{window_name}` 展开为空，钩子无法归因窗口。故只记录事件到 hooks.log + 对全部 STATUS=running 派发 `wait-for -S` 唤醒 + 气泡通知"有 CLI 进程退出"；**失败判定由 `wait` 的窗口存活检查完成** |
 | `manager watch --dispatch <派发ID> [--silence <秒>]` | manager 自身（dev-start 后台拉起） | 静默看护（实证：alert-silence/alert-activity/alert-bell 钩子均不触发、monitor-silence 选项不存在）：轮询 output.log 修改时间，静默超阈值且 STATUS=running 且未 ALERTED → 标记 waiting-input、ALERTED=1 → 气泡提醒"模块 X 已静默 N 秒，可能在等待你的输入/审批（manager attach <id>）"；输出流恢复活动自动消警 |
 
 零决策原则：`dev-start` 的 `--repo` 与 `--cmd` 均由 Orchestrator 解析 `setting.local.json` 后传入；脚本本身不读任何业务 JSON。
 
 ### 4.3 引导提示（bootstrap prompt）
 
-实证（psmux 3.3.7）：窗口命令经 PowerShell 解释，仅"单字符串 + 无引号参数"形态可靠，嵌套引号会使 PowerShell 5.1 参数重引号失效；`-e` 环境注入不生效。因此 dev-start 为每个派发生成 `bootstrap.sh`（export 派发环境变量 → `exec <CLI启动命令> '<引导提示>'`），窗口命令固定为 `bash /mnt/<盘>/.../bootstrap.sh`（WSL 路径、无参数）。Windows 原生 CLI（如 claude，实证可在窗口内直接运行）由 bootstrap 以 `exec` 拉起。引导提示为短文本（规避 argv 长度与转义问题）：
+实证（psmux 3.3.7，P2 冒烟复核）：窗口命令经 PowerShell 解释，仅"单字符串 + 无引号参数"形态可靠，嵌套引号会使 PowerShell 5.1 参数重引号失效；`-e` 环境注入不生效；`cmd //c for` 取 8.3 短路径会被 MSYS 参数层转义污染（用 `cygpath -d`）；`new-session` 的命令参数走 CreateProcessW 直接引号包装、不接受窗口命令（先建默认窗口再补建、随后清理）。因此 dev-start 为每个派发生成 `bootstrap.cmd`（`cd /d <repo>` → `set` 派发环境变量 → 清除 `NoDefaultCurrentDirectoryInExePath` → `<CLI启动命令> "<引导提示>"`），窗口命令固定为 `cmd.exe /c <bootstrap.cmd 的 8.3 短路径>`（短路径免疫空格）。引导提示为英文短文本（规避 argv 转义、长度与编码问题，中文一律走文件通道）：
 
 ```
-你是 <moduleId> 模块的开发者。请先 Read '<promptFile绝对路径>'，并严格按其中的任务说明执行。
-你的派发ID：<派发ID>（完成时的汇报命令在该文件末尾给出）。
+Read the file '<promptFile绝对路径>' and follow its instructions strictly.
+Dispatch ID: <派发ID>. The instructions are in Chinese; work in Chinese.
 ```
 
-完整任务上下文（新版统一派发模板，见第 7 节）都在 prompt.md 内，由开发者 CLI 自行读取——任何支持"读文件 + 执行任务"的 AI CLI 均可接入。中文经 prompt.md 文件与 send-keys 注入链路实证 UTF-8 完整保真；中文经 argv 传递需 P2 冒烟复测（服务器环境相关），乱码则引导提示降级为纯 ASCII。
+完整任务上下文（新版统一派发模板，见第 7 节）都在 prompt.md 内，由开发者 CLI 自行读取——任何支持"读文件 + 执行任务"的 AI CLI 均可接入。中文经 prompt.md 文件通道实证 UTF-8 完整保真；编排者在暂存提示词中留 `<派发ID>` 占位符，dev-start 复制后以 sed 替换为真实值，开发者读到的 prompt.md 即含可执行的 dev-done 命令。
 
 ### 4.4 Orchestrator 窗口拉起
 
@@ -169,20 +169,17 @@ psmux new-window -t <session> -n orchestrator -c <manager目录> -d -- "claude '
 
 （Claude Code 主会话 cwd = manager 目录，自动加载项目 CLAUDE.md/README 上下文；编排者 Agent 定义文件按 init 时实际生成的位置写入提示。）
 
-### 4.5 psmux hooks 接线（manager start 注册，幂等）
+### 4.5 监控与崩溃检测（实施修正：无钩子设计）
 
-```
-psmux set-hook -g pane-died "run-shell -b bash <manager的D:/绝对路径>/manager _on-pane-died"
-```
+实施修正（P2 冒烟，2026-11-27）：pane-died 钩子事件在 manager 的 cmd.exe 窗口形态下经对照实验**不触发**——钩子注册正确（`show-hooks` 确认）、直调 `run-shell` 命令形态正常、CLI 自然退出与 `kill-window` 双路均无事件。结论：manager 脚本**不注册任何钩子**；静默看护由 `manager watch` 轮询 output.log 实现，崩溃判定与失败气泡由 `manager wait` 的窗口存活轮询（1 秒）承担。原设计的 `_on-pane-died`（事件记录 + 唤醒加速）随之移除。
 
-实证修正（2026-11-26 四轮探针 + 端到端 demo，证据与可运行复现见 `cli-manager-demo/`）：
+实证修正（2026-11-26 四轮探针 + 端到端 demo，证据与可运行复现见 `cli-manager-demo/`；2026-11-27 P2 冒烟复核）：
 
 - `alert-silence` / `alert-activity` / `alert-bell` 钩子均不触发（分离会话下），`monitor-silence` 窗口选项不存在——静默看护改由 `manager watch` 轮询 output.log 实现（见 4.2）。
-- pane-died 触发时 `#{window_name}` 展开为空，`#{hook_*}` 变量会使整条命令**静默失败**——钩子命令一律不带格式变量。
-- **双解释器路径规则**（最重要操作约束）：窗口命令经 PowerShell→WSL bash 解释（脚本路径须用 `/mnt/<盘>/...`）；run-shell / 钩子 / pipe-pane 命令经 psmux 服务器继承的 Git Bash 解释（脚本路径须用 `D:/...`）。manager 内部统一封装两种路径换算。
-- psmux 服务器随最后一个会话退出而消亡，钩子注册随之丢失——`manager start` 幂等重注册（必选项，非优化）。
+- cmd.exe 裸名解析被禁：psmux 进程链继承 MSYS 的 `NoDefaultCurrentDirectoryInExePath`（安全默认），cwd 内 .cmd/.exe 不再按名解析（实证 9009）——dev-start 的 bootstrap 先 `set "NoDefaultCurrentDirectoryInExePath=" ` 清除，仓库目录内、不在 PATH 的本地 CLI 方可裸名启动。
+- **双解释器路径规则**（最重要操作约束）：窗口命令经 PowerShell 解释（唯一可靠形态 = 单字符串无引号参数 + `cmd.exe /c <bootstrap.cmd>`，8.3 短路径规避空格）；run-shell / pipe-pane 命令经 psmux 服务器继承的 Git Bash 解释（脚本路径须用 `D:/...`）。manager 内部统一封装路径换算。
 - `wait-for` 通道名 = 派发ID（纯 ASCII），信号仅作唤醒加速；state 文件是完成事实的唯一来源，`wait` 以 1 秒轮询为准，规避信号一次性消费的竞态。
-- 陷阱备忘：`capture-pane` 对已销毁窗口名会**静默回退到当前窗口**（不报错），断言窗口前先查 `list-windows`；WSL bash 冷启动约 3-5 秒（服务器重启后首窗），断言与探针需留足等待；窗格首行混有 WSL 告警与转义序列（不影响 grep）。
+- 陷阱备忘：`capture-pane` 对已销毁窗口名会**静默回退到当前窗口**（不报错，P2 冒烟复核再次确认），断言窗口前先查 `list-windows`；窗格首行混有 PowerShell 标题与转义序列（不影响 grep）。
 
 ### 4.6 提醒实现
 
@@ -284,7 +281,7 @@ psmux set-hook -g pane-died "run-shell -b bash <manager的D:/绝对路径>/manag
 
 ## 8. 完整工作流（对应 项目升级.md 十步）
 
-1. 用户进入 manager 目录，执行 `manager start`（psmux session + orchestrator 窗口 + hooks + attach）。
+1. 用户进入 manager 目录，执行 `manager start`（psmux session + orchestrator 窗口 + attach）。
 2. Orchestrator（Claude Code）读取自身 Agent 定义，执行中断恢复检查；无恢复项则等待用户输入。
 3. 用户在 Orchestrator 窗口输入需求。
 4. Orchestrator 意图识别 → 前台派发需求分析师子代理 → GATE 往返 → 前台派发架构师子代理 → GATE 往返（均与现状一致）。
@@ -293,7 +290,7 @@ psmux set-hook -g pane-died "run-shell -b bash <manager的D:/绝对路径>/manag
 7. 各开发者 CLI 独立执行；期间出现审批/确认 → 该 CLI 原生提问 → 静默提醒触发 → 用户 `manager attach <模块>` 切换过去原产地批复 → 开发继续。Orchestrator 的后台等待持续挂起，不受打扰。
 8. 任一开发者完成 → `manager dev-done` → 后台 wait 即刻返回 → Orchestrator 收到完成通知、读 result.md、记录并决定后续（等其余模块或进入总结）。
 9. 全部完成 → Orchestrator 输出总结（产物位置、需人工浏览器验证项、建议下一步测试）→ 按用户意愿 `manager dev-stop` 清理窗口。
-10. 异常路径：某 CLI 崩溃/被杀 → pane-died → wait 返回 failed → GATE(缺陷处置) 由用户决策。
+10. 异常路径：某 CLI 崩溃/被杀（未上报完成即退出）→ wait 轮询发现窗口消失 → 返回 failed → GATE(缺陷处置) 由用户决策。
 
 ---
 
@@ -324,7 +321,7 @@ psmux set-hook -g pane-died "run-shell -b bash <manager的D:/绝对路径>/manag
 
 | 场景 | 检测方 | 恢复动作 |
 |---|---|---|
-| 开发者 CLI 崩溃/异常退出/被用户关闭 | `manager wait` 轮询发现窗口消失且 state=running（demo T4 实证；pane-died 钩子仅作事件记录，无法归因窗口） | manager 置 failed + 信号 → Orchestrator 后台 wait 返回失败 → GATE(缺陷处置)：重试（重新 dev-start，恢复提示=新 prompt.md 附已完成步骤摘要，由看板断点标记+模块 change-log 推导）/ 人工介入 / 终止 |
+| 开发者 CLI 崩溃/异常退出/被用户关闭 | `manager wait` 轮询发现窗口消失且 state=running（demo T4 实证；无钩子设计，见 4.5） | manager 置 failed + 信号 → Orchestrator 后台 wait 返回失败 → GATE(缺陷处置)：重试（重新 dev-start，恢复提示=新 prompt.md 附已完成步骤摘要，由看板断点标记+模块 change-log 推导）/ 人工介入 / 终止 |
 | 用户关闭终端窗口（CLI 进程仍在） | — | psmux server 存续，所有窗口与 CLI 继续运行；重开终端 `manager start` 重新 attach 即可，无需恢复 |
 | Orchestrator 会话中断（用户退出 / claude 崩溃） | 用户重开 `manager start` | orchestrator 窗口死则重建；新会话执行冷启动恢复：①Read 各模块看板提取 in-progress 任务与门禁挂起标记（沿用现有规则）②`manager status` 判各任务开发窗口存活：**存活且未 done** → 仅重新后台 `manager wait`（先查 state，已完成的直接返回，不重派、不打扰正在跑的 CLI）；**窗口已死** → 重新 dev-start 重派（恢复提示附已完成步骤摘要；门禁挂起任务重派后开发者重入检查发现断点未解除会重新提问，用户重新批复——中断前未消费的批复不可恢复，语义与现状一致）③无恢复项 → 正常等待新需求 |
 | 开发者 CLI 等审批期间整机重启 | 同上两条组合 | psmux server 与全部 CLI 丢失 → `manager start` 重建 → Orchestrator 冷启动：看板 in-progress + 窗口全死 → 全部重派恢复 |
@@ -386,7 +383,7 @@ psmux set-hook -g pane-died "run-shell -b bash <manager的D:/绝对路径>/manag
 | 3 | prompt 经 argv 传递的长度/转义（中文+空格路径） | 引导提示保持短文本（仅"读文件+派发ID"），完整上下文走 prompt.md 文件；命令一律单字符串单层单引号（嵌套引号实证不可用）；中文 argv P2 冒烟实测，乱码则降级 send-keys 注入（已实证保真） |
 | 4 | `wait-for` 信号一次性消费 / 无超时阻塞形态 | wait 以 1 秒轮询 state 为准，信号仅作加速唤醒；state 是唯一事实源（第 11 节设计点，demo T1-T4 实证） |
 | 5 | Orchestrator 后台 Bash 长时间挂起的稳定性 | Claude Code 后台任务无超时限制（运行前提，写入 README）；异常退出由冷启动恢复兜底 |
-| 6 | psmux hook 中 manager 绝对路径失效（项目移动/改名） | `manager start` 每次幂等重注册 hooks；status 检测 hooks 指向失效时自动重注册 |
+| 6 | psmux hook 中 manager 绝对路径失效（项目移动/改名） | 已消除：pane-died 实证不触发（见 4.5），脚本不注册任何钩子 |
 | 7 | 中文路径/UTF-8 在 bash+psmux 链路的编码问题 | 派发ID/窗口名/通道名强制 ASCII（中文仅存在于文件内容）；P2 冒烟覆盖含中文的项目路径 |
 | 8 | 平台限制：psmux 为 Windows 专属 | 本期明确 Windows-only；非 Windows 的 tmux 等价适配列为后续项，不在本期范围 |
 | 9 | 同模块并发派发（用户手动 + Orchestrator 同时） | dev-start 同名窗口冲突校验直接报错；README 说明单模块单窗口约定 |
@@ -402,7 +399,7 @@ psmux set-hook -g pane-died "run-shell -b bash <manager的D:/绝对路径>/manag
 | 3. CLI 启动/运行/切换/销毁组织 | 第 4 节（manager 命令集、psmux 窗口组织） |
 | 4. 开发者在业务目录运行 + 统一规范 | 第 6 节（零框架 + 跨目录 Read + dev-cli-settings） |
 | 5. Orchestrator 请求 Manager 启动并传任务 | 第 5.1 节 + 第 7 节（dev-start 参数 + 派发模板） |
-| 6. Manager 监控状态/进度/待处理 | 第 4.5/4.6 节（pane-died 钩子 + pipe-pane 输出流 + watch 静默看护 + 气泡提醒）+ 4.2（status/wait） |
+| 6. Manager 监控状态/进度/待处理 | 第 4.5/4.6 节（pipe-pane 输出流 + watch 静默看护 + wait 窗口存活轮询 + 气泡提醒）+ 4.2（status/wait） |
 | 7. 并行任务/状态/结果不冲突 | 第 9 节 |
 | 8. 中断/异常退出/恢复 | 第 11 节 |
 
@@ -417,3 +414,11 @@ psmux set-hook -g pane-died "run-shell -b bash <manager的D:/绝对路径>/manag
 - 关键机制可用：`new-window -c <目录> -d -- "bash /mnt/.../bootstrap.sh"`（argv 含空格保真）、send-keys UTF-8 中文、pipe-pane 流式输出捕获、pane-died/pane-exited 钩子、wait-for 信号、状态文件轮询。
 - 关键机制不可用（本文档已相应修订）：`-e` 环境注入、monitor-silence/alert-* 钩子、钩子内 `#{window_name}`（空）与 `#{hook_*}`（致命令静默失败）、`wait-for -t` 超时、嵌套引号命令、`& '带空格路径'` 调用符。
 - 完整证据与运行方式见 `cli-manager-demo/README.md`。
+
+### 17.1 manager 脚本落地补充实证（2026-11-27 P2 冒烟）
+
+demo 采用 WSL bash 窗口形态（`bash /mnt/.../bootstrap.sh`）；manager 脚本落地为 cmd.exe 窗口形态（`cmd.exe /c <bootstrap.cmd>`，Windows 原生 CLI 无 WSL 冷启动开销），补充实证：
+
+- **pane-died 在 cmd.exe 窗口形态下不触发**：钩子注册正确（`show-hooks` 确认）+ 直调 `run-shell` 正常的对照下，CLI 自然退出与 `kill-window` 双路均无事件 → 脚本移除钩子机制（4.5 实施修正）。demo §17 的 pane-died 记录属 WSL bash 形态，不适用于本形态。
+- **cmd.exe 裸名解析被禁**：psmux 进程链继承 MSYS 的 `NoDefaultCurrentDirectoryInExePath`，cwd 内 .cmd 不按名解析（9009）→ bootstrap 显式清除后恢复（对照实验：清除前 9009 / 清除后可执行）。
+- 冒烟通过用例：start 幂等（含 --no-attach）、status、dev-start（空格仓库路径、中文 prompt 文件通道、`<派发ID>` sed 替换、单模块单窗口冲突校验）、dev-done（活窗上报唤醒、终态/重复/ bogus 拒绝）、wait 全退出码族（0=done / 1=failed|aborted / 2=崩溃 / 3=state 丢失 / 4=超时）、dev-stop（先终态后杀窗、终态派发不动）、watch（静默告警 + 活动自动消警 + 恢复静默再告警）、attach（窗口不存在拒绝 / 客户端内切换分支）、stop（取消 / 确认）。

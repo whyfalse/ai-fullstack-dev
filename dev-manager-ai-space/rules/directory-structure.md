@@ -2,8 +2,10 @@
 
 /
 ├── README.md                    # 项目简介
+├── manager                           # 多 CLI 会话管理脚本（仅多 CLI 模式项目；init 从模板源 manager脚本模板/ 复制，编排者经其派发/跟踪开发者 CLI）
+├── .cli-manager/                     # manager 运行时目录（仅多 CLI 模式项目：派发状态/提示词/结果/输出流；不入库，manager start 自动创建）
 ├── modules.json                       # 代码模块注册表（ID/名称/类型/owner归属/依赖，入库共享，由初始化流程写入）
-├── setting.local.json                 # 个人设置（模块路径映射），每个开发者单独进行配置，不入库
+├── setting.local.json                 # 个人设置（模块路径映射与各模块开发者 CLI 启动命令），每个开发者单独进行配置，不入库
 ├── framework.json                     # 框架元信息（框架名称/版本/初始化日期，入库共享，由初始化流程写入）
 ├── requirements/                # 需求管理目录
 │   ├── docs/                    # 通用需求文档目录，存放PRD、原型图、质量管理等文档
