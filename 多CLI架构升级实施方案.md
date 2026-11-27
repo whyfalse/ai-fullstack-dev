@@ -422,3 +422,14 @@ demo 采用 WSL bash 窗口形态（`bash /mnt/.../bootstrap.sh`）；manager �
 - **pane-died 在 cmd.exe 窗口形态下不触发**：钩子注册正确（`show-hooks` 确认）+ 直调 `run-shell` 正常的对照下，CLI 自然退出与 `kill-window` 双路均无事件 → 脚本移除钩子机制（4.5 实施修正）。demo §17 的 pane-died 记录属 WSL bash 形态，不适用于本形态。
 - **cmd.exe 裸名解析被禁**：psmux 进程链继承 MSYS 的 `NoDefaultCurrentDirectoryInExePath`，cwd 内 .cmd 不按名解析（9009）→ bootstrap 显式清除后恢复（对照实验：清除前 9009 / 清除后可执行）。
 - 冒烟通过用例：start 幂等（含 --no-attach）、status、dev-start（空格仓库路径、中文 prompt 文件通道、`<派发ID>` sed 替换、单模块单窗口冲突校验）、dev-done（活窗上报唤醒、终态/重复/ bogus 拒绝）、wait 全退出码族（0=done / 1=failed|aborted / 2=崩溃 / 3=state 丢失 / 4=超时）、dev-stop（先终态后杀窗、终态派发不动）、watch（静默告警 + 活动自动消警 + 恢复静默再告警）、attach（窗口不存在拒绝 / 客户端内切换分支）、stop（取消 / 确认）。
+
+### 17.2 P4 端到端试点实证（2026-11-27，init-pm 试点项目）
+
+真实双模块项目（FastAPI 后端 + Vue3/Vite 前端，均为空仓起步）跑通一个变更全流程（新增健康检查功能：需求 GATE 批复 → 架构设计 → 双开发者 CLI 并行 → 窗口内原生审批 → dev-done → 编排者总结 → dev-stop 清理），另完成两项恢复演练。十步工作流（§8）与八问行为（§16）逐项通过。要点：
+
+- **静默看护 E2E 闭环**：编码确认门禁等待期间 pane 真静默（5 秒对照实验 mtime 冻结、画面零变化），超 180s 自动置 waiting-input + 气泡（ALERTED=1），批复后活动恢复自动消警（STATUS=running、ALERTED=0）。
+- **看护适用边界（新发现）**：Claude Code 的工具权限确认等待期间 spinner 持续动画，output.log 永不静默，看护不触发——看护覆盖提问式门禁与真挂起，不覆盖权限确认等待。已写入 manager 使用说明与脚本头注。
+- **崩溃恢复**：裸 kill-window（无终态）→ wait 检出窗口消失置 STATUS=failed、退出码 2 → 空闲编排者被后台任务完成通知自动唤醒 → GATE(缺陷处置) 附 output.log 重构的已完成步骤摘要 → 批复重派 → 恢复派发从断点（编译检查）继续、未重做已完成步骤 → dev-done。旧 failed 派发保留为历史。
+- **冷启动恢复**：杀编排者窗口（后台 wait 随进程树消亡，两开发者窗口不受影响）→ `manager start` 拉起新编排者 → 从 state 文件重构上下文（含"backend 曾失败已重派"的历史），对存活派发只重挂 wait、不重派不打扰 → 双完成通知 → 整体总结 → 按用户指令 dev-stop 清理。
+- **多题门禁形态**：Claude Code 的 AskUserQuestion 为多题打包 + 统一 Submit，开发者一次门禁确认 2-4 个决策点（编码清单/路由方案/API 地址/验证策略），效率高于逐题往返。
+- **模板源修正（随试点提交）**：① 派发提示与开发者 Agent 的"目标仓行为约束文件"改为存在才读（代码仓零框架，缺失不报警不追问——试点中两个开发者均将其升级成了额外门禁）；② 架构师派遣提示须点名设计确认门禁（试点中架构师跳过了技能强制的设计确认 GATE 直接产出全部设计）；③ architectural-design 增加服务运行信息（dev 端口）约定步骤与自检项（试点中前端开发者因端口未约定被迫向用户追问请求地址）。

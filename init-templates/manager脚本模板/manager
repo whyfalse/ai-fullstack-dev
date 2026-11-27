@@ -20,6 +20,9 @@
 #   CLI 自然退出与 kill-window 双路实证；对照直调 run-shell 正常，故是
 #   事件不发射而非命令形态问题）：静默看护由 watch 轮询 output.log mtime
 #   实现，崩溃判定由 wait 轮询窗口存活实现——脚本不注册任何钩子。
+# - 静默看护的适用边界（P4 实证）：Claude Code 的工具权限确认等待期间
+#   spinner 持续动画，output.log 持续更新、永不静默，看护不触发；提问式
+#   门禁（AskUserQuestion）等待 pane 真静默、CLI 真挂起才会触发告警。
 # - cmd.exe 裸名解析被禁：psmux 进程链继承 MSYS 的 NoDefaultCurrentDirectory
 #   InExePath（安全默认），cwd 内 .cmd/.exe 不再按名解析（实证 9009）——
 #   bootstrap 先清除该变量，仓内不在 PATH 的本地 CLI 才能裸名启动。
