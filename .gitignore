@@ -8,4 +8,8 @@
 .DS_Store
 Thumbs.db
 
+# CLI 管理 demo 运行时数据
+cli-manager-demo/native-console/.cli-manager/
+cli-manager-demo/native-console/__pycache__/
+
 CLAUDE.md
