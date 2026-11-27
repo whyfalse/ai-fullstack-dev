@@ -75,14 +75,14 @@ version: 3.0.0
     - **编排者预授权**：在项目管理空间的权限设置中预授权 manager 命令的执行（编排者自动化流程会频繁调用，如 Claude Code 的 allow `Bash(bash manager *)`）；
     - **开发者 CLI 设置文件**：生成 `<项目管理目录>/.claude/dev-cli-settings.json`（Claude Code 开发者 CLI 以 `--settings` 加载，即步骤 2 默认 `$cliCommand` 引用的文件）：`permissions.additionalDirectories` 加入项目管理目录绝对路径（开发者运行于业务仓，需跨目录读写看板/契约/技能与完成汇报文件）；沿用同一套危险命令 deny 规则；预授权完成汇报命令 `bash <manager 路径> dev-done ...`（如 allow `Bash(bash *manager* dev-done*)`）。使用其他 AI CLI 的模块不读此文件，其跨目录授权由该工具原生机制处理（首次读取会有授权确认，属预期行为）。
   - 所用工具无目录级权限机制时，改为在完成提示中说明需用户自行授予跨目录读写权限，并警示不得以跳过权限检查的模式运行。
-- **rules**：在项目管理目录下，按 `$aiTool` 的规则目录约定，复制 `./dev-manager-ai-space/rules/` 下的内容。
+- **rules**：在项目管理目录下，按 `$aiTool` 的规则目录约定，复制 `./dev-manager-ai-space/rules/` 下的内容（Claude Code 项目落于项目根 `CLAUDE.md`，随项目记忆自动加载）。
 - **skills**：在项目管理目录下，按 `$aiTool` 的 skills 目录约定，复制 `./dev-manager-ai-space/skills/` 下的内容。
 
 ## 6. 安装 manager 脚本（仅 `$multiCli` 为 true）
 
 - 检测 psmux 可用性（`command -v psmux`）：缺失时提示安装（如 `winget install psmux`，亦可经 cargo / scoop），不阻塞安装——manager 脚本与 psmux 相互独立，`manager start` 运行时会再次校验。
 - 复制 `./init-templates/manager脚本模板/manager` 到项目管理目录根（与 `templates/` 同级，命名 `manager`，无扩展名）。
-- 项目根 `.gitignore`（不存在则创建）确保含 `.cli-manager/` 条目（运行时目录不入库）。
+- 项目根 `.gitignore`（不存在则创建）确保含 `.cli-manager/` 条目（运行时目录不入库）与 `.claude/dev-cli-settings.json` 条目（该文件含本机绝对路径，属个人配置，不入库；团队成员各自经初始化/升级流程生成自己的副本）。
 - 创建 `.cli-manager/` 运行时目录（`manager start` 亦会自动创建，此处保证目录结构完整）。
 - 命令用法与运行时布局参见 `./init-templates/manager脚本模板/使用说明.md`（模板源文档，不复制到项目）。
 

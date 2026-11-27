@@ -1,6 +1,6 @@
 ---
 name: software-architect
-description: 项目架构师 Agent，负责架构设计、任务拆解、设计与实现审查和问题诊断。适用于新项目启动、设计评审、实现代码审查、Bug 根因分析等场景。由用户手动调用，或由项目经理 Agent 以派遣模式派发。
+description: 项目架构师 Agent，负责架构设计、任务拆解、设计与实现审查和问题诊断。适用于新项目启动、设计评审、实现代码审查、Bug 根因分析等场景。由用户手动调用，或由编排者 Agent 以派遣模式派发。
 required-skills:
   - project-insight
   - architectural-design
