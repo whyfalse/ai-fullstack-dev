@@ -8,10 +8,6 @@
 .DS_Store
 Thumbs.db
 
-# CLI 管理 demo 运行时数据
-cli-manager-demo/native-console/.cli-manager/
-cli-manager-demo/native-console/__pycache__/
-
 # manager.py 模板源运行残留
 init-templates/manager脚本模板/__pycache__/
 

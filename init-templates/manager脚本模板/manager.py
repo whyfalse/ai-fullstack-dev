@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""manager.py — 多 CLI 架构的会话管理器（实施方案第 4 节的可执行实现）。
+"""manager.py — 多 CLI 架构的会话管理器（TUI 面板 + 命令集）。
 
 形态：单文件 Python 脚本（TUI 面板 + 命令集），随模板安装到项目管理目录根。
 零决策原则——路径与命令一律由调用方（编排者 / 用户）在参数中给出，本脚本
@@ -16,7 +16,7 @@
 （orchestrator + 每模块一个开发窗口），与任何终端窗口解耦——关闭 attach
 客户端不影响窗口内进程（psmux 语义）。
 
-实证依据（psmux 3.3.7，2026-11-26/27 探针与端到端 demo，P4 试点复核）：
+实证依据（psmux 3.3.7，2026-11-26/27 机制探针，P4 试点复核）：
 - 窗口命令经 PowerShell 解释：唯一可靠形态 = 单字符串无引号参数
   （本脚本统一 "cmd.exe /c <bootstrap.cmd>" + 8.3 短路径规避空格）；
   run-shell / pipe-pane 命令经 psmux 服务器继承的 Git Bash 解释，
@@ -46,7 +46,7 @@
 - send-keys 文本输入可用（ASCII 实证）；AskUserQuestion 为多题打包 +
   统一 Submit，开发者一次门禁确认 2-4 个决策点。
 
-Python 形态特有（bash → Python 迁移记录见实施方案 §17.3）：
+Python 形态特有（由早期 bash 单文件版迁移而来）：
 - 8.3 短路径经 ctypes GetShortPathNameW 获取（原 cygpath -d）；取不到
   （卷禁 8dot3）或短路径仍含空格时回退原路径（沿用 bash 已知局限）。
 - watch 后台自拉起：sys.executable 子进程 CREATE_NO_WINDOW（原 nohup bash）。
@@ -810,7 +810,7 @@ def cmd_view(argv):
         sys.exit(1)
 
 
-# ── TUI 面板（无参数启动；蓝本 cli-manager-demo/native-console）──────────
+# ── TUI 面板（无参数启动）────────────────────────────────────────────
 
 STATUS_TEXT = {
     "running": ("运行中", 32),
@@ -988,7 +988,7 @@ def enter_session(r):
 def purge_terminal(rows):
     """清理已结束派发：先收残留窗口再删目录（dev-done 后窗口不自动消失，
     先删记录会让窗口成孤儿）；编排者行不动。注意：x 会删除派发目录（含
-    result.md 记录），按键前请确认（demo 同款行为）。"""
+    result.md 记录），按键前请确认（不可恢复）。"""
     n = 0
     for r in rows:
         if r["kind"] != "dispatch" or r["status"] not in TERMINAL_STATUS:
