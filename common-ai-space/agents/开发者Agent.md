@@ -71,7 +71,7 @@ GATE 段落格式（仅纯子代理模式派遣）：
 ## 完成汇报（仅多 CLI 模式派遣模式必做）
 
 - 将完成摘要写入 `<devManagerPath>/.cli-manager/dispatch/<派发ID>/result.md`（派发ID 见派发提示）；
-- 执行汇报命令：`bash "<devManagerPath>/manager" dev-done --dispatch <派发ID> --result-file "<devManagerPath>/.cli-manager/dispatch/<派发ID>/result.md"`。
+- 执行汇报命令：`python "<devManagerPath>/manager.py" dev-done --dispatch <派发ID> --result-file "<devManagerPath>/.cli-manager/dispatch/<派发ID>/result.md"`。
 
 看板本任务行状态置 `done` 仍由你按 task-driven-dev 流程写入（完成汇报之前完成）。多 CLI 模式手动模式与纯子代理模式无派发ID：完成摘要直接呈现（手动模式向用户输出；纯子代理模式随返回文本直达编排者），不执行 dev-done。
 

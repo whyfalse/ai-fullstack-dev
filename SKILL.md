@@ -1,7 +1,7 @@
 ---
 name: ai-fullstack-dev
 description: 创建一个AI全栈开发项目
-version: 3.0.0
+version: 3.1.0
 ---
 
 按下面的流程创建：
@@ -10,7 +10,7 @@ version: 3.0.0
 >
 > 各 `*-ai-space/agents/` 与 `common-ai-space/agents/` 下的 `*Agent.md` 是**与 AI 工具无关的 Agent 定义**（仅含 `name`、`description`、`required-skills` 与系统提示正文），初始化时不直接复制，而是按步骤 2 确认的 AI 工具动态生成对应格式的 Agent 文件。所有 Agent（含开发者）统一生成到新项目的项目管理目录，代码仓不安装任何 Agent。
 >
-> `init-templates/` 存放**仅初始化/升级流程使用**的模板（开发管理设置、框架元信息、项目 README、manager 脚本），不会复制到新项目的 `templates/` 目录；`templates/` 下只存放工作流项目运行过程中使用的模板文件，初始化时整体复制到新项目。
+> `init-templates/` 存放**仅初始化/升级流程使用**的模板（开发管理设置、框架元信息、项目 README、manager.py），不会复制到新项目的 `templates/` 目录；`templates/` 下只存放工作流项目运行过程中使用的模板文件，初始化时整体复制到新项目。
 >
 > `升级流程.md` 是**升级已有项目的流程定义**，仅当走升级路线时读取执行。
 
@@ -39,7 +39,7 @@ version: 3.0.0
 - **运行模式确认**，记为 `$multiCli`（仅 `$subagentCapable` 为 true 时可启用）：
   - `$aiTool` 为 Claude Code 时默认启用**多 CLI 模式**，向用户确认：启用后各模块开发者派发为**独立开发者 CLI 进程**（运行于各模块自己的代码仓，可为任意 AI CLI），编排者（orchestrator，原项目经理）成为自动化全流程的唯一 AI 入口，经 manager 脚本（psmux 会话管理器）拉起、派发与跟踪。
   - 其他 AI 工具或用户明确不启用时，保持**纯子代理模式**（原有行为）：全部角色（含开发者）均为会话内子代理。
-  - 多 CLI 模式运行前提为 Windows + Git Bash + psmux；确认时可顺带检测 `psmux` 是否在 PATH（缺失时提示 `winget install psmux`，用户可先安装再继续，或回退纯子代理模式；步骤 6 安装时还会再检测一次）。
+  - 多 CLI 模式运行前提为 Windows + Git Bash + psmux + Python 3.8+；确认时可顺带检测 `psmux` 是否在 PATH（缺失时提示 `winget install psmux`，用户可先安装再继续，或回退纯子代理模式；步骤 6 安装时还会再检测一次）。
 - `$multiCli` 为 true 时，**逐模块收集开发者 CLI 启动命令**，记入各模块的 `$cliCommand`：默认 `claude --settings <项目管理目录绝对路径>/.claude/dev-cli-settings.json`；某模块的开发者使用其他 AI CLI（如 codex / gemini）时由用户提供其启动命令（含该工具所需参数）。纯子代理模式不收集。
 - `$subagentCapable` 为 true 时，步骤 5 会额外生成编排者 Agent；为 false 时仅跳过该项。开发者 Agent 与跨仓权限配置不依赖该开关（手动模式同样需要），各 Agent 的手动调用模式不受影响。
 - 请用户提供所用工具的 Agent / rules / skills 配置规范（目录约定、文件格式、引用方式），按该规范生成；如用户无法提供规范但清楚工具名称，按该工具公开的通用约定类比生成；如用户均不清楚，生成一份通用的 Agent 定义文件（保留 `name`、`description`、`required-skills` 与系统提示正文），并明确告知用户需按所用工具自行适配。
@@ -72,16 +72,16 @@ version: 3.0.0
   - 将 `$modules` 中每个模块的 `path` 绝对路径加入项目管理空间权限的**附加目录授权**——仅授予文件读写权、不加载附加目录的任何配置（如 Claude Code 的 `permissions.additionalDirectories`）；
   - 配置**危险命令拒绝规则**：git push、文件/目录删除类、数据库 DDL 执行类命令一律 deny；
   - `$multiCli` 为 true 时追加两项：
-    - **编排者预授权**：在项目管理空间的权限设置中预授权 manager 命令的执行（编排者自动化流程会频繁调用，如 Claude Code 的 allow `Bash(bash manager *)`）；
-    - **开发者 CLI 设置文件**：生成 `<项目管理目录>/.claude/dev-cli-settings.json`（Claude Code 开发者 CLI 以 `--settings` 加载，即步骤 2 默认 `$cliCommand` 引用的文件）：`permissions.additionalDirectories` 加入项目管理目录绝对路径（开发者运行于业务仓，需跨目录读写看板/契约/技能与完成汇报文件）；沿用同一套危险命令 deny 规则；预授权完成汇报命令 `bash <manager 路径> dev-done ...`（如 allow `Bash(bash *manager* dev-done*)`）。使用其他 AI CLI 的模块不读此文件，其跨目录授权由该工具原生机制处理（首次读取会有授权确认，属预期行为）。
+    - **编排者预授权**：在项目管理空间的权限设置中预授权 manager 命令的执行（编排者自动化流程会频繁调用，如 Claude Code 的 allow `Bash(python manager.py *)`）；
+    - **开发者 CLI 设置文件**：生成 `<项目管理目录>/.claude/dev-cli-settings.json`（Claude Code 开发者 CLI 以 `--settings` 加载，即步骤 2 默认 `$cliCommand` 引用的文件）：`permissions.additionalDirectories` 加入项目管理目录绝对路径（开发者运行于业务仓，需跨目录读写看板/契约/技能与完成汇报文件）；沿用同一套危险命令 deny 规则；预授权完成汇报命令 `python <manager.py 路径> dev-done ...`（如 allow `Bash(python *manager.py* dev-done*)`）。使用其他 AI CLI 的模块不读此文件，其跨目录授权由该工具原生机制处理（首次读取会有授权确认，属预期行为）。
   - 所用工具无目录级权限机制时，改为在完成提示中说明需用户自行授予跨目录读写权限，并警示不得以跳过权限检查的模式运行。
 - **rules**：在项目管理目录下，按 `$aiTool` 的规则目录约定，复制 `./dev-manager-ai-space/rules/` 下的内容（Claude Code 项目落于项目根 `CLAUDE.md`，随项目记忆自动加载）。
 - **skills**：在项目管理目录下，按 `$aiTool` 的 skills 目录约定，复制 `./dev-manager-ai-space/skills/` 下的内容。
 
-## 6. 安装 manager 脚本（仅 `$multiCli` 为 true）
+## 6. 安装 manager.py（仅 `$multiCli` 为 true）
 
-- 检测 psmux 可用性（`command -v psmux`）：缺失时提示安装（如 `winget install psmux`，亦可经 cargo / scoop），不阻塞安装——manager 脚本与 psmux 相互独立，`manager start` 运行时会再次校验。
-- 复制 `./init-templates/manager脚本模板/manager` 到项目管理目录根（与 `templates/` 同级，命名 `manager`，无扩展名）。
+- 检测 psmux（`command -v psmux`）与 Python（`python --version`，须 3.8+）可用性：缺失时提示安装（psmux 如 `winget install psmux`，亦可经 cargo / scoop；Python 如 `winget install Python.Python.3.12`），不阻塞安装——manager.py 与二者相互独立，`manager start` 运行时会再次校验。
+- 复制 `./init-templates/manager脚本模板/manager.py` 到项目管理目录根（与 `templates/` 同级，命名 `manager.py`）。
 - 项目根 `.gitignore`（不存在则创建）确保含 `.cli-manager/` 条目（运行时目录不入库）与 `.claude/dev-cli-settings.json` 条目（该文件含本机绝对路径，属个人配置，不入库；团队成员各自经初始化/升级流程生成自己的副本）。
 - 创建 `.cli-manager/` 运行时目录（`manager start` 亦会自动创建，此处保证目录结构完整）。
 - 命令用法与运行时布局参见 `./init-templates/manager脚本模板/使用说明.md`（模板源文档，不复制到项目）。
@@ -100,8 +100,9 @@ version: 3.0.0
 
 - 初始化全部完成后，按运行模式提示：
   - **多 CLI 模式**（`$multiCli` 为 true）：
-    - 下一步在项目管理目录执行 `bash manager start`：创建 psmux 会话并拉起编排者窗口（自动切入）；在编排者对话中输入需求即可发起自动化全流程（需求分析 → 架构设计 → 各模块开发者 CLI 并行开发 → 总结），各契约门仍会请求人工批复。会话中断后重跑 `bash manager start` 即可由编排者执行恢复接管。
-    - 开发阶段各模块开发者 CLI 运行于独立窗口（其代码仓内）：审批与确认在各自窗口内原生提问，静默超过阈值（默认 180 秒）会弹 Windows 气泡提醒，用 `bash manager attach <模块ID>` 切换过去批复；`bash manager status` 随时查看全局状态。
+    - 下一步在项目管理目录执行 `python manager.py start`：创建 psmux 会话并拉起编排者窗口（自动切入）；在编排者对话中输入需求即可发起自动化全流程（需求分析 → 架构设计 → 各模块开发者 CLI 并行开发 → 总结），各契约门仍会请求人工批复。会话中断后重跑 `python manager.py start` 即可由编排者执行恢复接管。
+    - 开发阶段各模块开发者 CLI 运行于独立窗口（其代码仓内）：审批与确认在各自窗口内原生提问，静默超过阈值（默认 180 秒）会弹 Windows 气泡提醒，用 `python manager.py attach <模块ID>` 切换过去批复；`python manager.py status` 随时查看全局状态。
+    - 想要图形化监控面板时，在 PowerShell / cmd 中运行 `python manager.py`（TUI 面板：↑↓ 选择、Enter 接入运行中窗口/查看已结束日志、d 终止、x 清理、q 退出；Git Bash 的 mintty 终端不支持面板，命令子命令不受限）。
     - 手动开发时：在模块代码仓目录以该模块的 `cliCommand` 启动 CLI，提示其按项目管理空间的 `<moduleId>-developer` Agent 定义执行（给出项目管理目录绝对路径）；需求分析师、架构师、测试者仍可从项目管理空间直接手动调用。
   - **纯子代理模式**（`$multiCli` 为 false）：
     - 下一步可调用**需求分析师 Agent** 启动需求收集流程。

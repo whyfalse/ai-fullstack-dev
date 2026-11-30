@@ -24,8 +24,8 @@ description: 编排者的流程编排技能：双轨派发通道（会话内子�
 1. 读看板任务行确定派发范围（该变更ID 的任务行即本次涉及的全部代码模块）。
 2. `Read` 根 `setting.local.json`，取各涉及模块的 `projectPath` 与 `cliCommand`（个人配置：本机该模块开发者 CLI 的启动命令，默认 `claude --settings <devManagerPath>/.claude/dev-cli-settings.json`）。
 3. 逐模块**写派发提示词暂存文件** `.cli-manager/dispatch/prompt-<moduleId>.md`（内容按下方 CLI 派发模板；同一模块串行派发，暂存文件每次覆盖）。
-4. 逐模块 `Bash` 调用（前台，快速返回）：`bash manager dev-start --module <moduleId> --repo <projectPath> --cmd "<cliCommand>" --prompt-file <devManagerPath>/.cli-manager/dispatch/prompt-<moduleId>.md --task <任务编号>`，记录返回的**派发ID**。dev-start 报错（如"模块已有开发窗口"）按缺陷处置呈现用户。
-5. 逐模块以**后台 Bash** 启动 `bash manager wait --dispatch <派发ID>`（阻塞至该派发终结，完成即自动通知主会话）。同一变更的全部模块派发完毕后，向用户输出"已启动 N 个开发者 CLI"并结束本轮回复。
+4. 逐模块 `Bash` 调用（前台，快速返回）：`python manager.py dev-start --module <moduleId> --repo <projectPath> --cmd "<cliCommand>" --prompt-file <devManagerPath>/.cli-manager/dispatch/prompt-<moduleId>.md --task <任务编号>`，记录返回的**派发ID**。dev-start 报错（如"模块已有开发窗口"）按缺陷处置呈现用户。
+5. 逐模块以**后台 Bash** 启动 `python manager.py wait --dispatch <派发ID>`（阻塞至该派发终结，完成即自动通知主会话）。同一变更的全部模块派发完毕后，向用户输出"已启动 N 个开发者 CLI"并结束本轮回复。
 6. 等待期间**不做任何主动检查**：后台等待挂起即可；开发者 CLI 的审批等待由 manager 的静默看护提醒用户，不进入编排会话视野。`manager status` 仅在用户询问或中断恢复时使用。
 
 看板与任务行备注等文件状态**不是事件来源**：主路径上流程推进完全由会话内事件（子代理返回）与后台等待完成通知驱动；文件仅用于确定派发范围与会话中断后的冷启动恢复（见"中断恢复"）。
@@ -54,7 +54,7 @@ description: 编排者的流程编排技能：双轨派发通道（会话内子�
 任务完成时（必做）:
   1. 将完成摘要（完成了什么/修改了哪些文件/结论/需人工浏览器验证项/建议下一步）
      写入 <devManagerPath>/.cli-manager/dispatch/<派发ID>/result.md
-  2. 执行: bash "<devManagerPath>/manager" dev-done --dispatch <派发ID> \
+  2. 执行: python "<devManagerPath>/manager.py" dev-done --dispatch <派发ID> \
        --result-file <devManagerPath>/.cli-manager/dispatch/<派发ID>/result.md
 已完成步骤: <摘要（重派恢复时）>
 ```
@@ -127,7 +127,7 @@ description: 编排者的流程编排技能：双轨派发通道（会话内子�
 仅当编排会话中断后重新进入时执行一次（正常流程中不做周期性读盘检测——文件状态是恢复路径，不是主路径）：
 
 1. `Read` 各模块看板 `/dev-tasks/<moduleId>.md`（模块清单见 `<devManagerPath>/modules.json`），仅提取待恢复项：`in-progress` 任务（含"关联的变更"列）与门禁挂起标记（备注断点标记），不做全量状态重建。
-2. 有待恢复项 → `Bash` 执行 `bash manager status`，按窗口存活判定逐任务处置：
+2. 有待恢复项 → `Bash` 执行 `python manager.py status`，按窗口存活判定逐任务处置：
    - **开发窗口存活且 state 未终结** → **仅重新后台 `manager wait --dispatch <state 中的派发ID>`**（先读 `.cli-manager/dispatch/<派发ID>/state`：已 done 的直接记录完成不重派；未终结的只挂等待，不重派、不打扰正在跑的 CLI——用户可能正在其窗口里答复审批）；
    - **窗口已死（state=failed 或窗口不在）** → 重新 `manager dev-start` 重派：恢复提示按 CLI 派发模板生成，"已完成步骤"由看板断点标记与模块 change-log 推导；门禁挂起任务重派后开发者重入检查发现断点未解除会重新原生提问，用户重新批复（中断前未消费的批复不可恢复，重新批复即可）；
    - **派发ID 不明**（如看板有 in-progress 但无 state） → 按窗口已死处置。

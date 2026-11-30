@@ -26,7 +26,7 @@ description: 在全栈开发模式中，这个技能描述了开发者如何进�
    - 更新 `<devManagerPath>/dev-tasks/<你的模块ID>.md` 中对应任务下的状态为 `done`（状态列始终由本流程写入）；
    - **派遣模式**下再执行完成汇报两步（手动模式向用户直接输出摘要即可）：
      1. 将完成摘要（完成了什么 / 修改了哪些文件 / 结论 / 需人工浏览器验证项 / 建议下一步）写入 `<devManagerPath>/.cli-manager/dispatch/<派发ID>/result.md`；
-     2. 执行 `bash "<devManagerPath>/manager" dev-done --dispatch <派发ID> --result-file <result.md 绝对路径>`。
+     2. 执行 `python "<devManagerPath>/manager.py" dev-done --dispatch <派发ID> --result-file <result.md 绝对路径>`。
 
 ## 派遣模式补充（由编排者经 manager 派发时）
 

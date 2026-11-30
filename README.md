@@ -22,20 +22,23 @@
 
 - **多 CLI 模式**（编排工具为 Claude Code 的项目，默认）——三职责层：
   - **编排者 Agent**：唯一 AI 入口。需求分析师、架构师、测试者经会话内子代理派发；开发阶段经 manager 命令将各模块开发者派发为**独立开发者 CLI 进程**，编排者只以后台等待跟踪完成事件。开发者的审批与提问在其窗口内原生进行，不进入编排会话。
-  - **Manager CLI**（`manager` 脚本，psmux 会话管理器）：纯进程编排与状态跟踪，零业务决策——窗口管理、派发状态文件（完成的唯一事实源）、静默看护提醒、崩溃检测。
+  - **Manager CLI**（`manager.py`，Python 单文件：TUI 状态面板 + 命令集，封装 psmux）：纯进程编排与状态跟踪，零业务决策——窗口管理、派发状态文件（完成的唯一事实源）、静默看护提醒、崩溃检测、目录预信任；无参数启动即 TUI 监控面板。
   - **Developer CLI**（可为任意 AI CLI）：运行于各模块自己的代码仓，经绝对路径访问项目管理空间（看板/契约/技能/Agent 定义），原生处理审批，完成时执行 `manager dev-done` 上报。
 - **纯子代理模式**（其他 AI 工具的项目）：全部角色（含开发者）均为会话内子代理，开发者门禁经 GATE 段落由编排者转呈用户批复。
 
 ### manager 命令速查（多 CLI 模式）
 
+`python manager.py`（无参数）= **TUI 状态面板**（PowerShell / cmd 运行；↑↓ 选择、Enter 接入运行中窗口/查看已结束日志、d 终止、x 清理、q 退出；mintty 终端不支持面板，命令子命令不受限）。
+
 | 命令 | 说明 |
 | ---- | ---- |
-| `bash manager start` | 幂等：创建 psmux 会话 + 编排者窗口，最后切入该窗口 |
-| `bash manager status` | 查看全部窗口与派发状态（状态 / 窗口存活 / 静默时长） |
-| `bash manager attach <orchestrator\|模块ID>` | 切换到对应窗口（用于批复开发者的原生提问） |
-| `bash manager dev-start --module <id> ...` | 派发开发者 CLI（编排者调用，通常无需手动执行） |
-| `bash manager dev-stop --module <id>` | 销毁模块开发窗口（收整棵进程树） |
-| `bash manager stop` | 确认后销毁整个会话 |
+| `python manager.py start` | 幂等：创建 psmux 会话 + 编排者窗口，最后切入该窗口 |
+| `python manager.py status` | 查看全部窗口与派发状态（状态 / 窗口存活 / 静默时长） |
+| `python manager.py attach <orchestrator\|模块ID>` | 切换到对应窗口（用于批复开发者的原生提问） |
+| `python manager.py view <派发ID>` | 只读查看某派发的输出日志流（终态后打印 result.md） |
+| `python manager.py dev-start --module <id> ...` | 派发开发者 CLI（编排者调用，通常无需手动执行） |
+| `python manager.py dev-stop --module <id>` | 销毁模块开发窗口（收整棵进程树） |
+| `python manager.py stop` | 确认后销毁整个会话 |
 
 开发者 CLI 静默超过阈值（默认 180 秒，疑似等待批复）会弹 Windows 气泡提醒；派发状态与提示词/结果文件位于 `.cli-manager/`（运行时目录，不入库）。
 
@@ -44,7 +47,7 @@
 ```text
 /
 ├── README.md                    # 项目简介
-├── manager                      # manager 会话管理脚本（仅多 CLI 模式；编排者经其派发/跟踪开发者 CLI）
+├── manager.py                   # manager 会话管理器（仅多 CLI 模式；TUI 面板 + 命令集，编排者经其派发/跟踪开发者 CLI）
 ├── .cli-manager/                # manager 运行时目录（仅多 CLI 模式：派发状态/提示词/结果/输出流，不入库）
 ├── modules.json                 # 代码模块注册表（ID/名称/类型/归属/依赖），入库共享
 ├── setting.local.json           # 个人设置（模块路径映射与各模块开发者 CLI 启动命令），不入库
@@ -115,13 +118,13 @@
 - 已将本仓库作为可用技能接入助手
 - 已准备一个空目录作为项目管理目录（dev-manager 空间）
 - 各代码模块的代码目录已就绪（路径确定）
-- 多 CLI 模式另需：Windows + Git Bash + psmux（`winget install psmux`）
+- 多 CLI 模式另需：Windows + Git Bash + psmux（`winget install psmux`）+ Python 3.8+
 
 ### 初始化项目
 
 1. 在项目管理目录下调用 `ai-fullstack-dev` 技能启动初始化
 2. 按提示确认当前目录作为项目根目录，输入各代码模块的信息（模块 ID / 名称 / 类型 / 代码仓路径 / 依赖），选择新项目使用的 AI 工具，并确认运行模式（多 CLI 模式 / 纯子代理模式；多 CLI 模式下逐模块确认开发者 CLI 启动命令，默认 `claude --settings ...`）
-3. 系统按所选 AI 工具的约定生成 Agent 配置、Rules 与 Skills，全部落于项目管理目录；代码仓不安装任何框架文件。多 CLI 模式下另安装 `manager` 脚本、生成开发者 CLI 设置文件（`.claude/dev-cli-settings.json`）并预授权 manager 命令
+3. 系统按所选 AI 工具的约定生成 Agent 配置、Rules 与 Skills，全部落于项目管理目录；代码仓不安装任何框架文件。多 CLI 模式下另安装 `manager.py`、生成开发者 CLI 设置文件（`.claude/dev-cli-settings.json`）并预授权 manager 命令
 4. 检查生成的 `modules.json`（模块注册表）与 `setting.local.json`（模块路径映射与开发者 CLI 启动命令）是否正确
 
 ### 升级已有项目
@@ -136,10 +139,10 @@
 
 多 CLI 模式（推荐路径）：
 
-1. 在项目管理目录执行 `bash manager start`：创建 psmux 会话并拉起编排者窗口（自动切入）
+1. 在项目管理目录执行 `python manager.py start`：创建 psmux 会话并拉起编排者窗口（自动切入）
 2. 在编排者对话中输入需求，自动推进全流程（需求分析 → 架构设计 → 各模块开发者 CLI 并行开发 → 总结），各契约门请求人工批复
-3. 开发者 CLI 的审批在各自窗口内原生提问（静默超时弹气泡提醒），`bash manager attach <模块ID>` 切换过去批复；`bash manager status` 随时查看全局状态
-4. 中断后重跑 `bash manager start`，编排者执行冷启动恢复接管（从看板断点标记与派发状态续跑）
+3. 开发者 CLI 的审批在各自窗口内原生提问（静默超时弹气泡提醒），`python manager.py attach <模块ID>` 切换过去批复；`python manager.py status` 随时查看全局状态；想要图形化监控面板时，在 PowerShell / cmd 中运行 `python manager.py`
+4. 中断后重跑 `python manager.py start`，编排者执行冷启动恢复接管（从看板断点标记与派发状态续跑）
 
 手动调用（两种模式均可）：
 
