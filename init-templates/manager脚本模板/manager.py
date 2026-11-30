@@ -344,12 +344,13 @@ def read_state_all(dispatch_id):
 
 # ── 命令实现 ────────────────────────────────────────────────────────────
 
-def cmd_start(argv):
-    attach = "--no-attach" not in argv
+def start_core():
+    """start 的幂等核心：确保 psmux 会话 + 编排者窗口 + 状态栏就绪。返回过
+    程消息列表（命令行打印与面板 Enter 一键拉起共用）。失败抛 RuntimeError
+    （不用 die：面板循环内调用，直接退出会把面板一起带走）。"""
     if not shutil.which("psmux"):
         bubble("未找到 psmux 命令，无法启动 CLI 管理（安装: winget install psmux）")
-        die("未找到 psmux（PATH）。安装: winget install psmux；已安装仍报此错时，"
-            "重开终端刷新 PATH（安装后旧终端会话不感知）")
+        raise RuntimeError("未找到 psmux（PATH）。安装: winget install psmux；已安装仍报此错时，重开终端刷新 PATH（安装后旧终端会话不感知）")
     os.makedirs(RUNTIME, exist_ok=True)
 
     # pipe-pane 接收端：窗口字节流实时追加落盘（静默看护数据源）
@@ -369,21 +370,22 @@ def cmd_start(argv):
     pretrust_claude_dir(MDIR)
     orchshort = shortpath_of(orchboot)
 
+    msgs = []
     fresh = False
     if not has_session():
         # new-session 不接受引导命令（实证）——先建会话（自带默认 shell 初始
         # 窗口），再补建编排者窗口，最后销毁默认窗口
         if psmux("new-session", "-d", "-s", SESSION, "-c", MDIR).returncode != 0:
-            die("psmux new-session 失败")
+            raise RuntimeError("psmux new-session 失败")
         fresh = True
-        print(f"[manager] 已创建 psmux 会话 {SESSION}")
+        msgs.append(f"[manager] 已创建 psmux 会话 {SESSION}")
 
     # orchestrator 窗口（幂等：已存在不重建——保留进行中的编排会话）
     if ORCH_WINDOW not in list_windows():
         if psmux("new-window", "-t", SESSION, "-n", ORCH_WINDOW, "-c", MDIR,
                  "-d", "--", f"cmd.exe /c {orchshort}").returncode != 0:
-            die("创建 orchestrator 窗口失败")
-        print("[manager] 已创建编排者窗口（Claude Code，唯一 AI 入口）")
+            raise RuntimeError("创建 orchestrator 窗口失败")
+        msgs.append("[manager] 已创建编排者窗口（Claude Code，唯一 AI 入口）")
 
     # 首建路径清理 new-session 自带的默认初始窗口（此刻它必为索引 0；
     # 非首建路径绝不按索引销毁窗口）
@@ -395,7 +397,18 @@ def cmd_start(argv):
     psmux("set-option", "-t", SESSION, "status-right", " mgr: status | attach  %H:%M ")
     psmux("set-option", "-t", SESSION, "status-right-length", "60")
 
-    print(f"[manager] 会话 {SESSION} 就绪（psmux 托管；关窗/关终端不影响窗口内进程）")
+    msgs.append(f"[manager] 会话 {SESSION} 就绪（psmux 托管；关窗/关终端不影响窗口内进程）")
+    return msgs
+
+
+def cmd_start(argv):
+    attach = "--no-attach" not in argv
+    try:
+        msgs = start_core()
+    except RuntimeError as e:
+        die(str(e))
+    for m in msgs:
+        print(m)
     if attach:
         psmux("select-window", "-t", f"{SESSION}:{ORCH_WINDOW}")
         # 交互接入：继承本终端（不能用 capture_output / CREATE_NO_WINDOW）
@@ -824,7 +837,7 @@ def row_hint(r):
     if r["kind"] == "orchestrator":
         if r["alive"]:
             return "▶ 编排者窗口运行中 → Enter 接入（Claude Code，唯一 AI 入口；关窗任务继续）"
-        return "▶ 编排者窗口未运行 → python manager.py start 拉起（幂等，保留既有会话）"
+        return "▶ 编排者窗口未运行 → Enter 拉起并接入（幂等，保留既有会话）"
     status = r["status"]
     if status in TERMINAL_STATUS:
         return f"▶ 已结束（{status}）→ Enter 打开日志流查看窗口（终态含 result.md）"
@@ -893,18 +906,26 @@ def build_frame(rows, sel, flash):
 def enter_session(r):
     """Enter 双分支：非终态且窗口存活 → select-window + 新控制台窗口 attach
     （打开的就是 CLI 自己的原生界面）；终态/窗口已亡 → 新控制台窗口跑 view
-    查看日志流。start 标题须含空格（否则被当作待执行文件名，实证）。"""
+    查看日志流。编排者行未运行 → start_core 幂等拉起后接入（面板是运维台，
+    start 是零决策幂等命令，一键恢复）。start 标题须含空格（否则被当作待
+    执行文件名，实证）。"""
     sid = r["sid"]
     if r["kind"] == "orchestrator":
+        relaunched = False
         if not r["alive"]:
-            return "编排者窗口未运行：python manager.py start 拉起"
+            try:
+                start_core()
+                relaunched = True
+            except RuntimeError as e:
+                return f"编排者拉起失败: {e}"
         psmux("select-window", "-t", f"{SESSION}:{ORCH_WINDOW}")
         subprocess.Popen(
             ["cmd", "/c", "start", f"CLI会话 {ORCH_WINDOW}",
              "psmux", "attach", "-t", SESSION],
             creationflags=0x08000000,
         )
-        return "已接入编排者窗口（claude 自己的界面；关闭窗口任务继续）"
+        return ("已拉起编排者并接入新窗口（编排者将执行冷启动恢复）" if relaunched
+                else "已接入编排者窗口（claude 自己的界面；关闭窗口任务继续）")
     win = r["st"].get("WINDOW", "")
     if r["status"] not in TERMINAL_STATUS and win:
         if psmux("select-window", "-t", f"{SESSION}:{win}").returncode == 0:

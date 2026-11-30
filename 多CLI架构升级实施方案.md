@@ -157,7 +157,7 @@
 
 - 0.5 秒刷新循环：msvcrt 轮询按键 + VT 转义序列整帧重绘；行模型 = **编排者行 + 全部派发目录行**（按 STARTED 排序，含历史终态行，与 status 一致）；列：派发ID / 模块 / 任务 / 状态（着色：running 绿 / waiting-input 黄 / done 青 / failed 红 / aborted 灰）/ 窗口存活 / 静默秒。
 - 按键：`↑↓` 选择、`Enter` 接入、`d` 终止选中派发（等价 dev-stop）、`x` 清理选中派发目录（含 result.md，不可恢复）、`q` 退出面板（仅退出面板本身，窗口与会话照跑）。**不设手工派发键**（demo 的 n/s 已舍弃）：派发是编排者职责，面板定位为监控/运维台。
-- `Enter` 双分支：非终态且窗口存活 → `select-window` + 新控制台窗口 `psmux attach` 接入；终态 → 新控制台窗口跑 `python manager.py view <派发ID>` 查看日志流（打印 result.md 后停留等回车，窗口不闪退）。编排者行 → 接入编排者窗口。选中行整行反显（状态列为反显+颜色叠加的 SGR 组合；颜色转义不参与宽度计算，避免高亮条短缺/截断花屏）。
+- `Enter` 双分支：非终态且窗口存活 → `select-window` + 新控制台窗口 `psmux attach` 接入；终态 → 新控制台窗口跑 `python manager.py view <派发ID>` 查看日志流（打印 result.md 后停留等回车，窗口不闪退）。编排者行 → 接入编排者窗口；**未运行时 Enter 直接以 start 幂等核心拉起再接入**（面板是运维台，start 零决策；拉起的编排者执行冷启动恢复）。选中行整行反显（状态列为反显+颜色叠加的 SGR 组合；颜色转义不参与宽度计算，避免高亮条短缺/截断花屏）。
 - **崩溃兜底**：刷新时发现非终态派发的窗口从 `list-windows` 消失 → 面板置 STATUS=failed（附 NOTE）+ 气泡；与 `wait` 的崩溃检测**幂等共存**（双方均先查终态，先落终态者生效；dev-stop 的"先 aborted 后杀窗"顺序保证用户主动终止不被误判）。
 - 终端要求见 4.1（PowerShell / cmd；mintty 拒绝启动并提示）。
 
