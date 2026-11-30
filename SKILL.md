@@ -1,7 +1,7 @@
 ---
 name: ai-fullstack-dev
 description: 创建一个AI全栈开发项目
-version: 3.1.0
+version: 3.1.1
 ---
 
 按下面的流程创建：
@@ -101,7 +101,7 @@ version: 3.1.0
 - 初始化全部完成后，按运行模式提示：
   - **多 CLI 模式**（`$multiCli` 为 true）：
     - 下一步在项目管理目录执行 `python manager.py start`：创建 psmux 会话并拉起编排者窗口（自动切入）；在编排者对话中输入需求即可发起自动化全流程（需求分析 → 架构设计 → 各模块开发者 CLI 并行开发 → 总结），各契约门仍会请求人工批复。会话中断后重跑 `python manager.py start` 即可由编排者执行恢复接管。
-    - 开发阶段各模块开发者 CLI 运行于独立窗口（其代码仓内）：审批与确认在各自窗口内原生提问，静默超过阈值（默认 180 秒）会弹 Windows 气泡提醒，用 `python manager.py attach <模块ID>` 切换过去批复；`python manager.py status` 随时查看全局状态。
+    - 开发阶段各模块开发者 CLI 运行于独立窗口（其代码仓内）：审批与确认在各自窗口内原生提问，静默看护双判据（输出流真静默，或原生权限确认提示在屏幕持续在场）超过阈值（默认 180 秒）会弹 Windows 气泡提醒，用 `python manager.py attach <模块ID>` 切换过去批复；`python manager.py status` 随时查看全局状态。
     - 想要图形化监控面板时，在 PowerShell / cmd 中运行 `python manager.py`（TUI 面板：↑↓ 选择、Enter 接入运行中窗口/查看已结束日志（编排者未运行时幂等拉起）、d 终止、x 清理、q 退出；Git Bash 的 mintty 终端不支持面板，命令子命令不受限）。
     - 手动开发时：在模块代码仓目录以该模块的 `cliCommand` 启动 CLI，提示其按项目管理空间的 `<moduleId>-developer` Agent 定义执行（给出项目管理目录绝对路径）；需求分析师、架构师、测试者仍可从项目管理空间直接手动调用。
   - **纯子代理模式**（`$multiCli` 为 false）：

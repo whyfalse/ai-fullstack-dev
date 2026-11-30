@@ -148,7 +148,7 @@
 | `wait --dispatch <派发ID> [--timeout <秒>]` | Orchestrator（后台 Bash） | 1 秒轮询循环：查 state（done/failed/aborted → 返回对应退出码并打印 result 摘要路径）；STATUS=running 且窗口已从 `list-windows` 消失 → 置 STATUS=failed（附 NOTE）后返回**崩溃**（CLI 未写完成状态即退出，实证可靠，demo T4）。退出码：0=done，1=failed/aborted，2=崩溃，3=state 丢失，4=超时。（实证：psmux `wait-for` 无超时阻塞形态，轮询为准；state 文件是完成事实的唯一来源） |
 | `dev-stop --module <id>` | 用户 / Orchestrator | state 先置 aborted（反序会留毫秒级竞态——等待方把用户主动终止误判为崩溃）→ 发信号 → `psmux kill-window`（wait 方按 abort 收敛） |
 | `stop` | 用户 | confirm-after 提示后杀整个 session |
-| `watch --dispatch <派发ID> [--silence <秒>]` | manager 自身（dev-start 后台拉起） | 静默看护（实证：alert-silence/alert-activity/alert-bell 钩子均不触发、monitor-silence 选项不存在）：轮询 output.log 修改时间，静默超阈值（默认 180s，环境变量 `CLI_MANAGER_SILENCE` 可调）且 STATUS=running 且未 ALERTED → 标记 waiting-input、ALERTED=1 → 气泡提醒"模块 X 已静默 N 秒，可能在等待你的输入/审批（python manager.py attach <id>）"；输出流恢复活动自动消警 |
+| `watch --dispatch <派发ID> [--silence <秒>]` | manager 自身（dev-start 后台拉起） | 静默看护双判据（实证：alert-silence/alert-activity/alert-bell 钩子均不触发、monitor-silence 选项不存在）：① 轮询 output.log 修改时间，真静默超阈值（默认 180s，环境变量 `CLI_MANAGER_SILENCE` 可调）且 STATUS=running 且未 ALERTED → 标记 waiting-input、ALERTED=1 → 气泡提醒"模块 X 已静默 N 秒，可能在等待你的输入/审批（python manager.py attach <id>）"；② capture-pane 周期扫描窗口屏幕的原生确认提示签名，权限确认等待（spinner 动画使日志持续更新、①永不触发）持续在场超阈值同样告警；恢复活动或提示离场自动消警 |
 | `view <派发ID>` | 用户（面板 Enter 终态行自动调用） | 只读日志流查看：0.3s 轮询 output.log 增量打印 + 状态迁移提示；进入终态时打印 result.md 并停留等回车再关窗（面板从新控制台窗口拉起 view，直接退出窗口会一闪而过、日志与报错均不可读；无输入通道，真实 CLI 的交互输入走 attach） |
 
 零决策原则：`dev-start` 的 `--repo` 与 `--cmd` 均由 Orchestrator 解析 `setting.local.json` 后传入；脚本本身不读任何业务 JSON。
@@ -199,7 +199,7 @@ psmux new-window -t <session> -n orchestrator -c <manager目录> -d -- "cmd.exe 
 - **双解释器路径规则**（最重要操作约束）：窗口命令经 PowerShell 解释（唯一可靠形态 = 单字符串无引号参数 + `cmd.exe /c <bootstrap.cmd>`，8.3 短路径规避空格）；run-shell / pipe-pane 命令经 psmux 服务器继承的 Git Bash 解释（脚本路径须用 `D:/...`）。manager.py 内部统一封装路径换算。
 - `wait-for` 通道名 = 派发ID（纯 ASCII），信号仅作唤醒加速；state 文件是完成事实的唯一来源，`wait` 以 1 秒轮询为准，规避信号一次性消费的竞态。
 - 陷阱备忘：`capture-pane` 对已销毁窗口名会**静默回退到当前窗口**（不报错；P4 曾因漏 `-t` 抓到无关会话画面）——每条 psmux 命令必须带 `-t`；窗格首行混有 PowerShell 标题与转义序列（不影响 grep）。
-- **静默看护适用边界（P4 实证）**：提问式门禁（AskUserQuestion）等待 pane 真静默 → 看护正常触发；Claude Code 工具权限确认等待期间 spinner 持续动画、output.log 持续更新永不静默 → 看护不触发，此类等待需用户留意窗口本身。
+- **静默看护双判据（2026-11-30 补强；P4 实证 + 试点 2h 停滞零提醒教训）**：① 真静默——提问式门禁（AskUserQuestion）等待与 CLI 挂起使 output.log 超阈值无更新 → 正常触发；② 原生确认提示在场——Claude Code 工具权限确认等待期间 spinner 持续动画、output.log 持续更新永不静默，①永不触发，故以 capture-pane 周期扫描窗口屏幕确认提示签名（屏幕实况是地面真相），持续在场超阈值同样触发。提示离场或恢复活动自动消警；其他 AI CLI 确认提示无已知签名，此类等待退化为仅判据①。
 - **崩溃检测双通道幂等**：`wait` 轮询与 TUI 面板刷新循环都执行"非终态 + 窗口消失 → 置 failed"，先落终态者生效，语义一致（均路由 GATE 缺陷处置）；`dev-stop` 先置 aborted 后杀窗，保证用户主动终止不被误判。
 
 ### 4.6 提醒与面板
@@ -332,7 +332,7 @@ psmux new-window -t <session> -n orchestrator -c <manager目录> -d -- "cmd.exe 
 
 ## 10. 审批与提醒机制（对应方案第三节）
 
-- 感知（实证修正：alert-* 钩子均不可用）：`manager.py watch` 后台轮询派发 output.log 修改时间（pipe-pane 实时落盘，实证流式捕获）→ 静默超过阈值（默认 180s，可配）且 STATUS=running → 气泡提醒"模块 X 可能等待你的输入"；输出流恢复活动自动消警。阈值有意偏保守：宁可惜报（用户看一眼即可），不可漏报。
+- 感知（实证修正：alert-* 钩子均不可用；2026-11-30 补强为双判据）：`manager.py watch` 后台双判据——① 轮询派发 output.log 修改时间（pipe-pane 实时落盘，实证流式捕获），真静默超过阈值（默认 180s，可配）且 STATUS=running → 气泡提醒"模块 X 可能等待你的输入"；② capture-pane 周期扫描窗口屏幕的原生权限确认提示签名，持续在场超阈值同样提醒（权限确认等待期间 spinner 动画、日志持续更新，①对这类等待永不触发——试点曾停滞 2h 零提醒）；输出流恢复活动或提示离场自动消警。阈值有意偏保守：宁可惜报（用户看一眼即可），不可漏报。
 - 提醒只做定位：通知文案 = 模块名 + 建议命令（`python manager.py attach <模块>`），不含任何审批内容。
 - 审批始终发生在对应开发者 CLI 内部：用户切换过去，在原生界面确认/拒绝/答复；Orchestrator 不感知、不转发、不代批、不接收回传。
 - Orchestrator 侧的 GATE（需求审查/设计确认/缺陷处置等）保持现状：这些是子代理轨的门禁，仍由 Orchestrator 呈现用户批复。
@@ -482,3 +482,13 @@ demo 采用 WSL bash 窗口形态（`bash /mnt/.../bootstrap.sh`）；manager �
 **既知边界**：面板 `x` 清理删除派发目录（含 result.md，不可恢复——用户主动按键，demo 同款，按键帮助行写明）；面板与 wait 并发判崩溃幂等（先落终态者生效）；8.3 短路径在禁用 8.3 的卷上退化为含空格路径（bash 同款局限，沿用）；mintty（Git Bash 默认终端）不能跑面板（msvcrt 不可用——isatty 守卫拒绝 + 文档注明，命令子命令不受限）；面板须 PowerShell/cmd 等真实控制台。
 
 **验证**：① `python -m py_compile` 语法；② throwaway 目录 `--selftest` 无头渲染（表头/着色/空态）；③ Temp/manager-py-smoke 命令族冒烟：start 幂等（含 --no-attach）/ status / attach 拒绝路径 / stop 取消路径 / dev-start 产物链（bootstrap 四行含 NoDefaultCurrentDirectoryInExePath、state 九字段、prompt.md 占位符替换、output.log 落盘）→ 窗口速死 → wait 退出码 2 / dev-done + wait 退出码 0 / 重复与 bogus 拒绝 / dev-stop 错误路径 / view 日志流；④ init-pm 试点交叉验证（status 显示 orchestrator 存活 + 3 条派发历史，面板渲染同一数据）；⑤ 面板人工验收（用户在 PowerShell 执行：↑↓/Enter/q）。
+
+### 17.4 F1/F2 修复记录（2026-11-30，试点停滞事件复盘）
+
+T4 任务流转审计（D1 发现）+ 试点现场复盘确认两项真实缺陷，同日修复：
+
+**F2（权限确认等待零提醒——看护盲区）**：Claude Code 工具权限确认等待期间 spinner 持续动画、output.log mtime 持续更新，mtime 静默判据对这类等待永不触发；编排者按设计不感知开发者审批 → 试点 frontend CLI 因跨仓 find 触发权限确认，停滞 2h+ 无人知晓。关键实证：提示字节（"Do you want to"）在输出流中间歇重绘、早已滚出流尾——字节尾部扫描不可行，屏幕实况（capture-pane）才是地面真相。修复：watch 改双判据——保留① output.log 真静默，新增② capture-pane 周期扫描屏幕确认提示签名（PERM_SIGS：Do you want to / Do you trust），持续在场超阈值同样置 waiting-input + 气泡（文案区分"等待权限批复"），提示离场自动消警、单次停滞只告警一次。验证：合成检测（echo 签名 ~11s 告警 / cls 离场消警 / 真静默回归不破）+ 真实 claude E2E——真实权限对话框在场，检测触发时 output.log mtime 龄仅 0.1s，证明①永不触发的场景②可靠检出。
+
+**F1（in-progress 迟写——恢复盲窗）**：试点 frontend 开发者执行了 task-driven-dev 流程但推迟第 4 步——权限批复后才写看板 in-progress（日志时间线：停滞 2h 内看板停留 todo，全部看板写入均在其后）。中断恢复仅识别 in-progress 行 → 停滞期间一旦崩溃，任务对恢复流程不可见、会被当全新任务重跑。修复（提示词强化，三处同源）：① task-driven-dev 第 4 步措辞强化——先于任何代码探索、方案设计与编码动作执行，并写明恢复盲窗后果；② project-orchestration CLI 派发模板新增"开工第一步"段（派发提示是开发者读到的第一份文本）；③ 开发者 Agent 注意节新增跨模块验证纪律——验证其他模块接口以契约为准、不访问其他模块代码仓（跨仓访问不在授权目录内，触发权限确认即落 F2 停滞形态——试点事件的根因链）。
+
+版本 SKILL.md 3.1.0 → 3.1.1。设计节（4.2 watch 行 / 4.5 / §10）与 manager.py 头注、使用说明、README、SKILL.md 已同步双判据语义；§17.2 历史实证记录保持原样（记录当时的边界结论）。

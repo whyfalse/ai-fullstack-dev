@@ -32,9 +32,12 @@
   CLI 自然退出与 kill-window 双路实证；对照直调 run-shell 正常，故是
   事件不发射而非命令形态问题）：静默看护由 watch 轮询 output.log mtime
   实现，崩溃判定由 wait 轮询窗口存活实现——脚本不注册任何钩子。
-- 静默看护的适用边界（P4 实证）：Claude Code 的工具权限确认等待期间
-  spinner 持续动画，output.log 持续更新、永不静默，看护不触发；提问式
-  门禁（AskUserQuestion）等待 pane 真静默、CLI 真挂起才会触发告警。
+- 静默看护双判据（P4 实证 + 试点 2h 停滞教训）：① 真静默——output.log
+  超阈值无更新，覆盖提问式门禁（AskUserQuestion）等待与 CLI 真挂起；
+  ② 原生确认提示在场——Claude Code 的工具权限确认等待期间 spinner 持续
+  动画、日志持续更新，①永不触发，故 watch 另以 capture-pane 周期扫描
+  窗口屏幕确认提示签名（屏幕实况是地面真相；提示字节在流中是间歇重绘，
+  尾部扫描会漏检），持续超阈值同样告警。
 - cmd.exe 裸名解析被禁：psmux 进程链继承 MSYS 的 NoDefaultCurrentDirectory
   InExePath（安全默认），cwd 内 .cmd/.exe 不再按名解析（实证 9009）——
   bootstrap 先清除该变量，仓内不在 PATH 的本地 CLI 才能裸名启动。
@@ -115,6 +118,10 @@ def _int_env(name, default):
 
 
 WATCH_SILENCE = _int_env("CLI_MANAGER_SILENCE", 180)   # 静默提醒阈值（秒）
+
+# 原生确认提示签名：Claude Code 权限/编辑/信任对话框的稳定前缀。其他 AI
+# CLI 的确认提示未收录签名，此类等待退化为仅真静默判据。
+PERM_SIGS = ("Do you want to", "Do you trust")
 
 
 # ── 通用辅助 ────────────────────────────────────────────────────────────
@@ -678,6 +685,20 @@ def cmd_stop(argv):
     print(f"[manager] 会话 {SESSION} 已销毁")
 
 
+def _perm_prompt_on_screen(dispatch_id):
+    """开发者 CLI 窗口屏幕上是否挂着 Claude Code 原生确认提示（工具权限/
+    编辑批准/目录信任）。取屏幕实况而非字节流历史：确认提示的字节是间歇
+    重绘、可能早已滚出流尾部，而屏幕仍显示——capture-pane 是当前显示内容
+    的唯一地面真相。窗口不在/捕获失败按无提示处理（崩溃判定归 wait）。"""
+    win = state_get(dispatch_id, "WINDOW")
+    if not win:
+        return False
+    r = psmux("capture-pane", "-t", f"{SESSION}:{win}", "-p")
+    if r.returncode != 0:
+        return False
+    return any(sig in r.stdout for sig in PERM_SIGS)
+
+
 def cmd_watch(argv):
     a = parse_args(argv, {"--dispatch": "id", "--silence": "silence"})
     dispatch_id = a.get("id")
@@ -691,23 +712,40 @@ def cmd_watch(argv):
             die("--silence 须为秒数")
     out = j(DISPATCH, dispatch_id, "output.log")
     last = None
+    perm_since = None     # 确认提示首次在场时刻
+    perm_alerted = False  # 单次停滞只告警一次；提示离场后重新武装
     while True:
         st = state_get(dispatch_id, "STATUS")
         if not st or st in TERMINAL_STATUS:
             sys.exit(0)
         if os.path.isfile(out):
-            mtime = int(os.path.getmtime(out))
-            if mtime != last:
-                # 输出流恢复活动：自动消警
-                if st == "waiting-input":
-                    state_set(dispatch_id, STATUS="running", ALERTED="0")
-                last = mtime
-            elif st == "running" and now() - mtime >= silence:
-                state_set(dispatch_id, STATUS="waiting-input", ALERTED="1")
-                module = state_get(dispatch_id, "MODULE") or ""
-                bubble(f"模块 {module} 已静默 {silence}s，可能在等待你的输入/审批"
-                       f"（切换: python manager.py attach {module}）")
-                last = mtime
+            if _perm_prompt_on_screen(dispatch_id):
+                # 权限确认等待：spinner 使日志持续更新、mtime 判据对这类
+                # 等待永不触发，改以提示在屏幕持续存在时长为判据
+                if perm_since is None:
+                    perm_since = now()
+                elif (not perm_alerted and st == "running"
+                      and now() - perm_since >= silence):
+                    state_set(dispatch_id, STATUS="waiting-input", ALERTED="1")
+                    module = state_get(dispatch_id, "MODULE") or ""
+                    bubble(f"模块 {module} 的 CLI 在等待权限批复已超 {silence}s"
+                           f"（切换: python manager.py attach {module} 批复后自动恢复）")
+                    perm_alerted = True
+            else:
+                perm_since = None
+                perm_alerted = False
+                mtime = int(os.path.getmtime(out))
+                if mtime != last:
+                    # 输出流恢复活动：自动消警
+                    if st == "waiting-input":
+                        state_set(dispatch_id, STATUS="running", ALERTED="0")
+                    last = mtime
+                elif st == "running" and now() - mtime >= silence:
+                    state_set(dispatch_id, STATUS="waiting-input", ALERTED="1")
+                    module = state_get(dispatch_id, "MODULE") or ""
+                    bubble(f"模块 {module} 已静默 {silence}s，可能在等待你的输入/审批"
+                           f"（切换: python manager.py attach {module}）")
+                    last = mtime
         time.sleep(5)
 
 

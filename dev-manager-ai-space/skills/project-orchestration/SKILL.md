@@ -49,6 +49,9 @@ description: 编排者的流程编排技能：双轨派发通道（会话内子�
   - <devManagerPath> 技能目录下 task-driven-dev/SKILL.md 与 dev-thinking/<模块类型>.md
     （dev-thinking/SKILL.md 通用原则按需查阅）
   - <devManagerPath>/architecture/module/<模块>/change-log/<变更ID尾段>.md
+开工第一步（先于任何代码探索、方案设计与编码）: 按 task-driven-dev 流程将看板
+  <devManagerPath>/dev-tasks/<moduleId>.md 中本任务行状态置为 in-progress——
+  这是中断恢复识别本任务的唯一入口信号，看板停留在 todo 时中断后无法续作。
 遇到需人工决策的点（编码清单确认、契约违反上报等）: 直接向用户提问并等待答复，
   提问前先在看板本任务行备注写入断点标记；不要自行决策。
 任务完成时（必做）:
