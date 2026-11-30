@@ -37,7 +37,7 @@ version: 3.1.0
 - 该选择决定后续 Agent 文件的生成格式、rules 与 skills 的存放位置，以及 Agent 如何引用 skills。
 - 同一次交互式提问中追加确认：`$aiTool` 是否具备**子代理派发能力**（能否在主对话内以子代理机制直接调用已安装的 Agent 定义并获取其结果与完成通知——前台派发阻塞等待返回、后台派发完成即自动通知，无需另起独立 CLI 进程，如 Claude Code 的 Agent 工具）。记为 `$subagentCapable`：已知具备的工具（如 Claude Code）默认为 true 并向用户说明；无法判断时询问用户；不具备则记为 false。
 - **运行模式确认**，记为 `$multiCli`（仅 `$subagentCapable` 为 true 时可启用）：
-  - `$aiTool` 为 Claude Code 时默认启用**多 CLI 模式**，向用户确认：启用后各模块开发者派发为**独立开发者 CLI 进程**（运行于各模块自己的代码仓，可为任意 AI CLI），编排者（orchestrator，原项目经理）成为自动化全流程的唯一 AI 入口，经 manager 脚本（psmux 会话管理器）拉起、派发与跟踪。
+  - `$aiTool` 为 Claude Code 时默认启用**多 CLI 模式**，向用户确认：启用后各模块开发者派发为**独立开发者 CLI 进程**（运行于各模块自己的代码仓，可为任意 AI CLI），编排者（orchestrator，原项目经理）成为自动化全流程的唯一 AI 入口，经 manager.py（psmux 会话管理器：TUI 面板 + 命令集）拉起、派发与跟踪。
   - 其他 AI 工具或用户明确不启用时，保持**纯子代理模式**（原有行为）：全部角色（含开发者）均为会话内子代理。
   - 多 CLI 模式运行前提为 Windows + Git Bash + psmux + Python 3.8+；确认时可顺带检测 `psmux` 是否在 PATH（缺失时提示 `winget install psmux`，用户可先安装再继续，或回退纯子代理模式；步骤 6 安装时还会再检测一次）。
 - `$multiCli` 为 true 时，**逐模块收集开发者 CLI 启动命令**，记入各模块的 `$cliCommand`：默认 `claude --settings <项目管理目录绝对路径>/.claude/dev-cli-settings.json`；某模块的开发者使用其他 AI CLI（如 codex / gemini）时由用户提供其启动命令（含该工具所需参数）。纯子代理模式不收集。
@@ -61,7 +61,7 @@ version: 3.1.0
   - 保留 `name`、`description` 与正文系统提示的原文，不篡改 Agent 的行为描述。
   - 将 `required-skills` 中列出的 skill 名称映射为目标工具的 skill 引用方式；这些 skill 必须能在下一步复制进来的 skills 目录中找到对应文件夹。
   - 目标工具专有的字段（如可调用工具集、模型、颜色、记忆范围等）按该工具的默认规范设置，不在源定义中固化。
-  - 生成的 Agent 文件写入项目管理目录中 `$aiTool` 约定的 agent 存放位置；若该工具以规则/提示文件等价承载 Agent，则按其等价格式生成。多 CLI 模式下 manager 脚本按 `.claude/agents/orchestrator.md` 定位编排者定义（Claude Code 项目按其约定生成即可命中）。
+  - 生成的 Agent 文件写入项目管理目录中 `$aiTool` 约定的 agent 存放位置；若该工具以规则/提示文件等价承载 Agent，则按其等价格式生成。多 CLI 模式下 manager.py 按 `.claude/agents/orchestrator.md` 定位编排者定义（Claude Code 项目按其约定生成即可命中）。
 - **开发者 Agent（统一安装于项目管理空间）**：读取 `./common-ai-space/agents/开发者Agent.md`，为 `$modules` 中的每个代码模块各生成一份目标工具格式的 Agent 文件，写入**项目管理目录**中 `$aiTool` 约定的 agent 存放位置。经典双模块项目即生成 `frontend-developer` / `backend-developer` 两份。**无条件生成**（两种运行模式都需要，不依赖 `$subagentCapable`）。生成规则：
   - `name` 按模块 ID 定为 `<moduleId>-developer`（如模块 ID 为 `frontend` 即 `frontend-developer`）；
   - 正文中的 `{{moduleId}}` 按模块替换为对应模块 ID（如 `frontend` / `backend`）；
@@ -102,7 +102,7 @@ version: 3.1.0
   - **多 CLI 模式**（`$multiCli` 为 true）：
     - 下一步在项目管理目录执行 `python manager.py start`：创建 psmux 会话并拉起编排者窗口（自动切入）；在编排者对话中输入需求即可发起自动化全流程（需求分析 → 架构设计 → 各模块开发者 CLI 并行开发 → 总结），各契约门仍会请求人工批复。会话中断后重跑 `python manager.py start` 即可由编排者执行恢复接管。
     - 开发阶段各模块开发者 CLI 运行于独立窗口（其代码仓内）：审批与确认在各自窗口内原生提问，静默超过阈值（默认 180 秒）会弹 Windows 气泡提醒，用 `python manager.py attach <模块ID>` 切换过去批复；`python manager.py status` 随时查看全局状态。
-    - 想要图形化监控面板时，在 PowerShell / cmd 中运行 `python manager.py`（TUI 面板：↑↓ 选择、Enter 接入运行中窗口/查看已结束日志、d 终止、x 清理、q 退出；Git Bash 的 mintty 终端不支持面板，命令子命令不受限）。
+    - 想要图形化监控面板时，在 PowerShell / cmd 中运行 `python manager.py`（TUI 面板：↑↓ 选择、Enter 接入运行中窗口/查看已结束日志（编排者未运行时幂等拉起）、d 终止、x 清理、q 退出；Git Bash 的 mintty 终端不支持面板，命令子命令不受限）。
     - 手动开发时：在模块代码仓目录以该模块的 `cliCommand` 启动 CLI，提示其按项目管理空间的 `<moduleId>-developer` Agent 定义执行（给出项目管理目录绝对路径）；需求分析师、架构师、测试者仍可从项目管理空间直接手动调用。
   - **纯子代理模式**（`$multiCli` 为 false）：
     - 下一步可调用**需求分析师 Agent** 启动需求收集流程。

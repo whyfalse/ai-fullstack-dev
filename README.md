@@ -28,7 +28,7 @@
 
 ### manager 命令速查（多 CLI 模式）
 
-`python manager.py`（无参数）= **TUI 状态面板**（PowerShell / cmd 运行；↑↓ 选择、Enter 接入运行中窗口/查看已结束日志、d 终止、x 清理、q 退出；mintty 终端不支持面板，命令子命令不受限）。
+`python manager.py`（无参数）= **TUI 状态面板**（PowerShell / cmd 运行；↑↓ 选择、Enter 接入运行中窗口/查看已结束日志（编排者未运行时幂等拉起）、d 终止、x 清理、q 退出；mintty 终端不支持面板，命令子命令不受限）。
 
 | 命令 | 说明 |
 | ---- | ---- |

@@ -267,6 +267,25 @@ def read_new_bytes(path, pos):
     return data, pos + len(data)
 
 
+def dlen(s):
+    """显示宽度（东亚全宽/半宽按 2/1 计）——status 表格与面板共用的对齐基础。"""
+    return sum(2 if unicodedata.east_asian_width(c) in "FW" else 1 for c in s)
+
+
+def pad(s, w):
+    return s + " " * max(0, w - dlen(s))
+
+
+def cut(s, w):
+    """按显示宽度截断（CJK 不留半字）。"""
+    out = []
+    for c in s:
+        if dlen("".join(out)) + (2 if unicodedata.east_asian_width(c) in "FW" else 1) > w - 1:
+            break
+        out.append(c)
+    return "".join(out) or "?"
+
+
 # ── 会话与窗口（存活判定唯一事实源 = list-windows）──────────────────────
 
 def has_session():
@@ -279,10 +298,6 @@ def list_windows():
     if res.returncode != 0:
         return []
     return res.stdout.split()
-
-
-def window_alive(name):
-    return name in list_windows()
 
 
 # ── state 读写（key=value；完成事实的唯一来源）──────────────────────────
@@ -417,12 +432,18 @@ def cmd_start(argv):
 
 
 def cmd_status(argv):
-    print("%-14s %-10s %-26s %-30s %-14s %-6s %s" % (
-        "WINDOW", "MODULE", "TASK", "DISPATCH", "STATUS", "ALIVE", "SILENCE"))
+    """全部窗口与派发状态一览。对齐用 pad/cut（CJK 感知显示宽度）——printf
+    风格的 %-Ns 对中文任务名会错列（CJK 显示宽 2、计数 1）。"""
+    widths = (14, 10, 26, 30, 14, 6)
+
+    def row(*cells):
+        return "".join(pad(str(c), w) for c, w in zip(cells, widths))
+
     wins = list_windows()
+    print(row("WINDOW", "MODULE", "TASK", "DISPATCH", "STATUS", "ALIVE") + "SILENCE")
     # 编排者窗口行
-    print("%-14s %-10s %-26s %-30s %-14s %-6s" % (
-        ORCH_WINDOW, "-", "-", "-", "-", "yes" if ORCH_WINDOW in wins else "no"))
+    print(row(ORCH_WINDOW, "-", "-", "-", "-",
+              "yes" if ORCH_WINDOW in wins else "no") + "-")
     # 各派发行
     if not os.path.isdir(DISPATCH):
         return
@@ -436,9 +457,8 @@ def cmd_status(argv):
         win = state_get(name, "WINDOW") or "?"
         out = j(d, "output.log")
         silence = f"{now() - int(os.path.getmtime(out))}s" if os.path.isfile(out) else "-"
-        print("%-14s %-10s %-26s %-30s %-14s %-6s %s" % (
-            win, module, task[:24], name, st,
-            "yes" if win in wins else "no", silence))
+        print(row(win, module, cut(task, 25), name, st,
+                  "yes" if win in wins else "no") + silence)
 
 
 def cmd_attach(argv):
@@ -761,23 +781,6 @@ STATUS_TEXT = {
     "aborted": ("已终止", 90),
     "failed": ("失败", 31),
 }
-
-
-def dlen(s):
-    return sum(2 if unicodedata.east_asian_width(c) in "FW" else 1 for c in s)
-
-
-def pad(s, w):
-    return s + " " * max(0, w - dlen(s))
-
-
-def cut(s, w):
-    out = []
-    for c in s:
-        if dlen("".join(out)) + (2 if unicodedata.east_asian_width(c) in "FW" else 1) > w - 1:
-            break
-        out.append(c)
-    return "".join(out) or "?"
 
 
 def enable_vt():
