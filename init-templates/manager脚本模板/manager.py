@@ -678,9 +678,19 @@ def cmd_watch(argv):
         time.sleep(5)
 
 
+def pause_close():
+    """view 常由面板 Enter 从新控制台窗口拉起：直接退出窗口会瞬间关闭
+    （一闪而过，日志与报错都读不到）。停下来等回车；EOF/Ctrl+C 视为关窗。"""
+    try:
+        input("\n[manager view] 按回车关闭本窗口…")
+    except (EOFError, KeyboardInterrupt):
+        pass
+
+
 def cmd_view(argv):
     """只读日志流查看：0.3s 轮询 output.log 增量打印 + 状态迁移提示；进入
-    终态时打印 result.md 后退出。无输入通道——真实 CLI 的交互输入走 attach。"""
+    终态时打印 result.md 并停留等回车（面板拉起的新窗口不闪退）。无输入
+    通道——真实 CLI 的交互输入走 attach。"""
     dispatch_id = argv[0] if argv else ""
     if not dispatch_id:
         die("用法: python manager.py view <派发ID>")
@@ -712,14 +722,21 @@ def cmd_view(argv):
                         print(f.read())
                 else:
                     print("（result.md 不存在）")
+                pause_close()
                 sys.exit(0)
             if st is None:
                 print("\n[manager view] state 丢失，退出。", file=sys.stderr)
+                pause_close()
                 sys.exit(3)
             time.sleep(0.3)
     except KeyboardInterrupt:
         print("\n[manager view] 已退出查看。")
         sys.exit(0)
+    except Exception:
+        import traceback
+        print(traceback.format_exc())
+        pause_close()
+        sys.exit(1)
 
 
 # ── TUI 面板（无参数启动；蓝本 cli-manager-demo/native-console）──────────
@@ -832,26 +849,33 @@ def build_frame(rows, sel, flash):
     if not any(r["kind"] == "dispatch" for r in rows):
         L.append("  （暂无派发记录：派发由编排者在会话内执行 python manager.py dev-start）")
     for i, r in enumerate(rows):
+        sel_mark = "▶ " if i == sel else "  "
         if r["kind"] == "orchestrator":
             text, color = ("运行中", 32) if r["alive"] else ("未运行", 90)
-            row = (pad(("▶ " if i == sel else "  ") + r["name"], 34)
-                   + pad("-", 12) + pad("-", 16)
-                   + f"\x1b[{color}m" + pad(text, 12) + "\x1b[0m"
-                   + pad("存活" if r["alive"] else "已退出", 10) + "—")
+            row = pad(sel_mark + r["name"], 34) + pad("-", 12) + pad("-", 16)
         else:
             text, color = STATUS_TEXT.get(r["status"], (r["status"], 90))
             silence = "—" if r["silence"] < 0 else f"{r['silence']}s"
-            row = (pad(("▶ " if i == sel else "  ") + r["sid"], 34)
+            row = (pad(sel_mark + r["sid"], 34)
                    + pad(cut(r["module"], 11), 12)
-                   + pad(cut(r["task"], 15), 16)
-                   + f"\x1b[{color}m" + pad(text, 12) + "\x1b[0m"
-                   + pad("存活" if r["alive"] else "已退出", 10)
-                   + silence)
+                   + pad(cut(r["task"], 15), 16))
+        # 状态列按「先定宽、再上色」渲染：颜色转义序列不参与宽度计算
+        # （否则 pad 按含转义的长度补空格，高亮条会短一截；窄终端下 cut
+        # 还会把转义序列拦腰截断，整行花屏）
+        s0 = len(row)
+        row += pad(text, 12)
+        s1 = len(row)
+        row += pad("存活" if r["alive"] else "已退出", 10)
+        row += "—" if r["kind"] == "orchestrator" else silence
         if i == sel:
-            # 状态色的 \x1b[0m 会关掉反显：逐个补回，保证整行反显
-            body = cut(row, width - 1).replace("\x1b[0m", "\x1b[0m\x1b[7m")
-            row = "\x1b[7m" + pad(body, width - 1) + "\x1b[0m"
-        L.append(cut(row, width))
+            # 整行反显；状态列以 反显+颜色 叠加（SGR 组合，避免嵌套 \x1b[0m 互相清除）
+            row = cut(pad(row, width - 1), width)
+            row = ("\x1b[7m" + row[:s0] + f"\x1b[7;{color}m" + row[s0:s1]
+                   + "\x1b[7m" + row[s1:] + "\x1b[0m")
+        else:
+            row = cut(row, width)
+            row = row[:s0] + f"\x1b[{color}m" + row[s0:s1] + "\x1b[0m" + row[s1:]
+        L.append(row)
     L.append("─" * width)
 
     if rows:
@@ -995,7 +1019,7 @@ USAGE = """用法: python manager.py <命令> [参数]（无参数 = TUI 面板�
                           最后 attach 当前终端（--no-attach 仅就绪不接入）
   status                  全部窗口与派发状态一览（状态/存活/静默时长）
   attach <目标>           切换到 orchestrator 或模块窗口
-  view <派发ID>           只读查看某派发输出日志流（终态后打印 result.md）
+  view <派发ID>           只读查看某派发输出日志流（终态后打印 result.md，停留等回车再关窗）
   dev-start --module <id> --repo <绝对路径> --cmd "<CLI启动命令>"
            --prompt-file <绝对路径> --task <任务编号>
                           派发开发者 CLI（输出派发ID）

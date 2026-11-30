@@ -149,7 +149,7 @@
 | `dev-stop --module <id>` | 用户 / Orchestrator | state 先置 aborted（反序会留毫秒级竞态——等待方把用户主动终止误判为崩溃）→ 发信号 → `psmux kill-window`（wait 方按 abort 收敛） |
 | `stop` | 用户 | confirm-after 提示后杀整个 session |
 | `watch --dispatch <派发ID> [--silence <秒>]` | manager 自身（dev-start 后台拉起） | 静默看护（实证：alert-silence/alert-activity/alert-bell 钩子均不触发、monitor-silence 选项不存在）：轮询 output.log 修改时间，静默超阈值（默认 180s，环境变量 `CLI_MANAGER_SILENCE` 可调）且 STATUS=running 且未 ALERTED → 标记 waiting-input、ALERTED=1 → 气泡提醒"模块 X 已静默 N 秒，可能在等待你的输入/审批（python manager.py attach <id>）"；输出流恢复活动自动消警 |
-| `view <派发ID>` | 用户（面板 Enter 终态行自动调用） | 只读日志流查看：0.3s 轮询 output.log 增量打印 + 状态迁移提示；进入终态时打印 result.md 后退出（无输入通道；真实 CLI 的交互输入走 attach） |
+| `view <派发ID>` | 用户（面板 Enter 终态行自动调用） | 只读日志流查看：0.3s 轮询 output.log 增量打印 + 状态迁移提示；进入终态时打印 result.md 并停留等回车再关窗（面板从新控制台窗口拉起 view，直接退出窗口会一闪而过、日志与报错均不可读；无输入通道，真实 CLI 的交互输入走 attach） |
 
 零决策原则：`dev-start` 的 `--repo` 与 `--cmd` 均由 Orchestrator 解析 `setting.local.json` 后传入；脚本本身不读任何业务 JSON。
 
@@ -157,7 +157,7 @@
 
 - 0.5 秒刷新循环：msvcrt 轮询按键 + VT 转义序列整帧重绘；行模型 = **编排者行 + 全部派发目录行**（按 STARTED 排序，含历史终态行，与 status 一致）；列：派发ID / 模块 / 任务 / 状态（着色：running 绿 / waiting-input 黄 / done 青 / failed 红 / aborted 灰）/ 窗口存活 / 静默秒。
 - 按键：`↑↓` 选择、`Enter` 接入、`d` 终止选中派发（等价 dev-stop）、`x` 清理选中派发目录（含 result.md，不可恢复）、`q` 退出面板（仅退出面板本身，窗口与会话照跑）。**不设手工派发键**（demo 的 n/s 已舍弃）：派发是编排者职责，面板定位为监控/运维台。
-- `Enter` 双分支：非终态且窗口存活 → `select-window` + 新控制台窗口 `psmux attach` 接入；终态 → 新控制台窗口跑 `python manager.py view <派发ID>` 查看日志流。编排者行 → 接入编排者窗口。
+- `Enter` 双分支：非终态且窗口存活 → `select-window` + 新控制台窗口 `psmux attach` 接入；终态 → 新控制台窗口跑 `python manager.py view <派发ID>` 查看日志流（打印 result.md 后停留等回车，窗口不闪退）。编排者行 → 接入编排者窗口。选中行整行反显（状态列为反显+颜色叠加的 SGR 组合；颜色转义不参与宽度计算，避免高亮条短缺/截断花屏）。
 - **崩溃兜底**：刷新时发现非终态派发的窗口从 `list-windows` 消失 → 面板置 STATUS=failed（附 NOTE）+ 气泡；与 `wait` 的崩溃检测**幂等共存**（双方均先查终态，先落终态者生效；dev-stop 的"先 aborted 后杀窗"顺序保证用户主动终止不被误判）。
 - 终端要求见 4.1（PowerShell / cmd；mintty 拒绝启动并提示）。
 
@@ -471,7 +471,7 @@ demo 采用 WSL bash 窗口形态（`bash /mnt/.../bootstrap.sh`）；manager �
 **新增（demo 形态层）**：
 
 - TUI 面板（无参数启动）：0.5s 刷新（msvcrt 轮询 + VT 整帧重绘）、↑↓/Enter/d/x/q 按键、行=编排者+全部派发（含历史终态）、状态着色、东亚宽度对齐、崩溃兜底（与 wait 幂等共存）、`--selftest <秒>` 无头渲染模式。
-- `view <派发ID>`：只读日志流查看（0.3s 轮询 output.log 增量 + 终态打印 result.md 后退出），面板 Enter 终态行的落点。
+- `view <派发ID>`：只读日志流查看（0.3s 轮询 output.log 增量 + 终态打印 result.md 后停留等回车再关窗——demo attach.py 的 5 秒自动关窗改为用户控制），面板 Enter 终态行的落点。
 - `pretrust_claude_dir()`：目录预信任（编辑 `~/.claude.json` 置 `hasTrustDialogAccepted/hasCompletedProjectOnboarding`，临时文件 + 原子替换写回），start 与 dev-start 应用，消除 Claude Code 首跑信任对话框摩擦。
 - Python 实现替换：ctypes `GetShortPathNameW` 取 8.3 短路径（替换 `cygpath -d`）；watch 以 `sys.executable` 子进程 CREATE_NO_WINDOW 自拉起（替换 nohup bash）；气泡通知标题/正文经 `NT_TITLE/NT_MSG` 双环境变量传递（bash 为单变量 `BUBBLE_MSG`）。
 
