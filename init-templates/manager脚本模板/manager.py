@@ -45,6 +45,12 @@
   为准，信号仅作唤醒加速；state 是完成事实的唯一来源。
 - send-keys 文本输入可用（ASCII 实证）；AskUserQuestion 为多题打包 +
   统一 Submit，开发者一次门禁确认 2-4 个决策点。
+- psmux 出厂全局 mouse on，且无任何 Wheel 键绑定（上游 tmux 的
+  WheelUpPane→copy-mode 绑定在此移植版不存在）：滚轮事件被转成方向键
+  注入 pane——经典渲染 CLI（claude 默认形态）不启用终端鼠标追踪，滚轮
+  落进输入框拨动历史。start 以会话级 mouse off 把滚轮归还终端原生
+  scrollback（滚动对话历史）；pane 历史滚动始终可用 C-b [ copy-mode
+  （↑↓/PgUp/PgDn，q 退出）。
 
 Python 形态特有（由早期 bash 单文件版迁移而来）：
 - 8.3 短路径经 ctypes GetShortPathNameW 获取（原 cygpath -d）；取不到
@@ -418,6 +424,10 @@ def start_core():
     psmux("set-option", "-t", SESSION, "status-left", f"[{SESSION}]")
     psmux("set-option", "-t", SESSION, "status-right", " mgr: status | attach  %H:%M ")
     psmux("set-option", "-t", SESSION, "status-right-length", "60")
+    # 会话级关闭鼠标捕获（psmux 出厂 mouse on：滚轮被转成方向键注入 pane，
+    # 经典渲染 CLI 不启鼠标追踪，滚轮落进输入框拨动历史）；关闭后滚轮归还
+    # 终端原生 scrollback（滚动对话历史）
+    psmux("set-option", "-t", SESSION, "mouse", "off")
 
     msgs.append(f"[manager] 会话 {SESSION} 就绪（psmux 托管；关窗/关终端不影响窗口内进程）")
     return msgs
