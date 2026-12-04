@@ -12,8 +12,8 @@ seed 测试账号，供测试者登录与功能验证使用。团队统一维护
 
 | 账号 | 密码 | 角色 | 用途 | 初始化来源 |
 | ---- | ---- | ---- | ---- | ---------- |
-| tester01 | Pass123 | 普通用户 | 常规功能验证 | seed 脚本 `scripts/seed.ts` |
-| admin01 | Admin123 | 管理员 | 鉴权与权限用例 | seed 脚本 `scripts/seed.ts` |
+| tester01 | Pass123 | 普通用户 | 常规功能验证 | seed 脚本 `<脚本路径>` |
+| admin01 | Admin123 | 管理员 | 鉴权与权限用例 | seed 脚本 `<脚本路径>` |
 
 > 敏感密码不入明文：可在此只记账号标识与引用，密码从环境变量读取（如 `${TEST_USER_PWD}`）。
 
@@ -25,13 +25,13 @@ seed 测试账号，供测试者登录与功能验证使用。团队统一维护
 
 | 模块 | 单元测试命令 |
 | ---- | ----------- |
-| backend | `npm run test`（如 `pytest`） |
-| frontend | `npm run test` |
+| backend | `<单测命令>` |
+| frontend | `<单测命令>` |
 
-- E2E 框架：`<框架>`（如 Playwright / Cypress）
-- E2E 执行命令：`<命令>`（如 `npx playwright test` / `npx cypress run`；留空或为占位符则 E2E 用例回退人工验证）
+- E2E 框架：`<框架名>`
+- E2E 执行命令：`<命令>`（留空或为占位符则 E2E 用例回退人工验证）
 - E2E 宿主模块：`<moduleId>`（E2E 脚本所在的前端模块仓，执行 E2E 时在该仓路径下运行）
-- API 测试：`<方式>`（如 curl / Postman / IDEA HTTP Client）
+- API 测试：`<方式>`（如命令行请求或接口调试工具）
 
 ### 测试环境
 
@@ -55,8 +55,8 @@ seed 测试账号，供测试者登录与功能验证使用。团队统一维护
 
 ### 测试工具
 
-- backend 单元测试：`./node_modules/.bin/jest`（Windows 路径差异覆盖）
-- E2E 执行命令：`npx playwright test --project=chromium`（个人只跑 Chromium，框架选型不变）
+- backend 单元测试：`<命令>`（如 Windows 下的路径差异覆盖）
+- E2E 执行命令：`<命令>`（如个人只跑部分浏览器，框架选型不变）
 
 ### 测试环境
 
