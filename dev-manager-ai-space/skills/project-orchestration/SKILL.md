@@ -46,8 +46,7 @@ description: 编排者的流程编排技能：双轨派发通道（会话内子�
 开工前必读（Read 并严格遵循）:
   - <repoPath> 下的行为约束文件（rules、根部 AI 约束文件等；不存在则直接跳过——本框架代码仓不安装 rules，缺失属正常形态，无需上报或向用户追问）
   - <devManagerPath> 下生成的开发者 Agent 定义（<moduleId>-developer）
-  - <devManagerPath> 技能目录下 task-driven-dev/SKILL.md 与 dev-thinking/<模块类型>.md
-    （dev-thinking/SKILL.md 通用原则按需查阅）
+  - <devManagerPath> 技能目录下 task-driven-dev/SKILL.md 与 dev-thinking/SKILL.md
   - <devManagerPath>/architecture/module/<模块>/change-log/<变更ID尾段>.md
 开工第一步（先于任何代码探索、方案设计与编码）: 按 task-driven-dev 流程将看板
   <devManagerPath>/dev-tasks/<moduleId>.md 中本任务行状态置为 in-progress——
