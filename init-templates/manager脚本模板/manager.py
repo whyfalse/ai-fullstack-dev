@@ -12,11 +12,12 @@
     python manager.py dev-stop / stop / watch
     python manager.py --selftest <秒>    面板无头渲染冒烟（不读键，到时自动退）
 
-底层：psmux（tmux 3.3.7 Windows 移植版）。项目级 psmux 会话持有全部窗口
+底层：psmux（tmux 3.4.0 Windows 移植版，须 ≥ 3.4.0）。项目级 psmux 会话持有全部窗口
 （orchestrator + 每模块一个开发窗口），与任何终端窗口解耦——关闭 attach
 客户端不影响窗口内进程（psmux 语义）。
 
-实证依据（psmux 3.3.7，2026-11-26/27 机制探针，P4 试点复核）：
+实证依据（psmux 3.3.7，2026-11-26/27 机制探针，P4 试点复核；滚轮条目于
+2026-12-09 在 3.4.0 复核）：
 - 窗口命令经 PowerShell 解释：唯一可靠形态 = 单字符串无引号参数
   （本脚本统一 "cmd.exe /c <bootstrap.cmd>" + 8.3 短路径规避空格）；
   run-shell / pipe-pane 命令经 psmux 服务器继承的 Git Bash 解释，
@@ -45,12 +46,17 @@
   为准，信号仅作唤醒加速；state 是完成事实的唯一来源。
 - send-keys 文本输入可用（ASCII 实证）；AskUserQuestion 为多题打包 +
   统一 Submit，开发者一次门禁确认 2-4 个决策点。
-- psmux 出厂全局 mouse on，且无任何 Wheel 键绑定（上游 tmux 的
-  WheelUpPane→copy-mode 绑定在此移植版不存在）：滚轮事件被转成方向键
-  注入 pane——经典渲染 CLI（claude 默认形态）不启用终端鼠标追踪，滚轮
-  落进输入框拨动历史。start 以会话级 mouse off 把滚轮归还终端原生
-  scrollback（滚动对话历史）；pane 历史滚动始终可用 C-b [ copy-mode
-  （↑↓/PgUp/PgDn，q 退出）。
+- 滚轮滚动（须 psmux ≥ 3.4.0；2026-12-09 无头客户端实证）：3.3.7 出厂
+  mouse on 且无任何 Wheel 键绑定，滚轮被转成方向键注入 pane——经典渲染
+  CLI（claude 默认形态）不启用终端鼠标追踪，滚轮落进输入框拨动历史，
+  旧版曾以 mouse off 关闭。3.4.0 起 wheel 门控在代码内判定：pane 在主屏
+  且应用未启用鼠标协议时滚轮归 psmux——进入 copy-mode 滚动 pane 历史
+  （每格 3 行，可回溯上限 history-limit，出厂 2000 行），滚回底部或按 q
+  退出；应用在备用屏或自带鼠标协议时滚轮转发给应用。start 显式置
+  mouse on（psmux 的 mouse 无独立会话级作用域，-t 设置等同全局，顺带
+  覆盖旧版遗留的 off）。注意：copy-mode 期间键盘归 copy-mode（输入不进
+  CLI 输入框），须先按 q 或滚回底部；此期间 capture-pane 仍读实时屏幕
+  （看护判据②不受影响）。键盘路径不变：C-b [ 进入 copy-mode。
 
 Python 形态特有（由早期 bash 单文件版迁移而来）：
 - 8.3 短路径经 ctypes GetShortPathNameW 获取（原 cygpath -d）；取不到
@@ -424,10 +430,10 @@ def start_core():
     psmux("set-option", "-t", SESSION, "status-left", f"[{SESSION}]")
     psmux("set-option", "-t", SESSION, "status-right", " mgr: status | attach  %H:%M ")
     psmux("set-option", "-t", SESSION, "status-right-length", "60")
-    # 会话级关闭鼠标捕获（psmux 出厂 mouse on：滚轮被转成方向键注入 pane，
-    # 经典渲染 CLI 不启鼠标追踪，滚轮落进输入框拨动历史）；关闭后滚轮归还
-    # 终端原生 scrollback（滚动对话历史）
-    psmux("set-option", "-t", SESSION, "mouse", "off")
+    # 显式开启鼠标捕获（须 psmux ≥ 3.4.0）：滚轮在 pane 主屏归 psmux——进入
+    # copy-mode 滚动 pane 历史，不再被转成方向键注入 CLI 输入框；同时覆盖
+    # 旧版 manager 遗留的全局 mouse off
+    psmux("set-option", "-t", SESSION, "mouse", "on")
 
     msgs.append(f"[manager] 会话 {SESSION} 就绪（psmux 托管；关窗/关终端不影响窗口内进程）")
     return msgs
