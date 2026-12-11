@@ -12,12 +12,13 @@
     python manager.py dev-stop / stop / watch
     python manager.py --selftest <秒>    面板无头渲染冒烟（不读键，到时自动退）
 
-底层：psmux（tmux 3.4.0 Windows 移植版，须 ≥ 3.4.0）。项目级 psmux 会话持有全部窗口
-（orchestrator + 每模块一个开发窗口），与任何终端窗口解耦——关闭 attach
-客户端不影响窗口内进程（psmux 语义）。
+底层：psmux（tmux 3.4.0 Windows 移植版，须 ≥ 3.4.0）。每个 CLI 一个独立 psmux
+会话：主会话（名 = 项目目录名）只放编排者窗口，每个模块 CLI 占会话
+<会话>-<模块ID>（窗口名仍 = 模块ID）。会话与终端窗口解耦——关闭 attach 客户端
+不影响会话内进程（psmux 语义）；各 CLI 的控制台相互独立，可并排打开。
 
 实证依据（psmux 3.3.7，2026-11-26/27 机制探针，P4 试点复核；滚轮条目于
-2026-12-09 在 3.4.0 复核）：
+2026-12-09、多会话条目于 2026-12-10 在 3.4.0 复核）：
 - 窗口命令经 PowerShell 解释：唯一可靠形态 = 单字符串无引号参数
   （本脚本统一 "cmd.exe /c <bootstrap.cmd>" + 8.3 短路径规避空格）；
   run-shell / pipe-pane 命令经 psmux 服务器继承的 Git Bash 解释，
@@ -25,8 +26,22 @@
 - new-session 不接受窗口命令（其命令参数走 CreateProcessW 直接引号包装，
   与 new-window 的 PowerShell 解释路径不同，必失败）——先建会话（自带
   默认 shell 初始窗口），再补建目标窗口，最后销毁默认窗口（两步建）。
-- attach 只认会话目标（-t sess:win 不落指定窗口）：先 select-window。
-- kill-window 收整棵进程树；窗口存活以 list-windows 为唯一事实源。
+- 多会话模型（2026-12-10，3.4.0）：每个会话一个服务进程（另有 __warm__
+  预热待命进程）；会话的「当前窗口」是会话级状态——同一会话挂多个客户端
+  必然同屏（打开第二个 CLI 的控制台即把第一个也切走），且无会话组、不支持
+  跨会话 link-window，故每个 CLI 独占一个会话。list-windows -a 跨会话枚举
+  （约 37ms/次；无服务时 rc=0 空输出、无副作用）；会话选项按会话隔离
+  （mouse / status-* 须逐会话设置），且可挂用户选项（@name，格式串
+  #{@name} 可读）——用作会话归属标记，防同名前缀的他项目会话被误认。
+  唯一窗口的进程退出后会话与服务进程自行消亡（无残留空会话）；
+  kill-session 只杀该会话；kill-server 是整个命名空间（会连带其他项目，
+  本脚本不用）；new-session -d 默认 120x30，-x/-y 指定初始尺寸；目标
+  解析为精确匹配（-t A 不吃 A-mod）。
+- attach 只认会话目标（-t sess:win 不落指定窗口）：主会话多窗口时先
+  select-window；psmux 客户端内改用 switch-client 切换当前客户端（键入
+  该命令的客户端即被切换，跨服务进程有效；客户端内再 attach 会嵌套）。
+- kill-window / kill-session 均收整棵进程树；窗口存活以 list-windows -a
+  为唯一事实源。
 - capture-pane 缺 -t 参数会静默回退当前会话窗口（P4 实证漏抓）——每条
   psmux 命令必须带 -t。
 - alert-silence/activity/bell/pane-died 钩子事件均不触发（pane-died 经
@@ -38,7 +53,11 @@
   ② 原生确认提示在场——Claude Code 的工具权限确认等待期间 spinner 持续
   动画、日志持续更新，①永不触发，故 watch 另以 capture-pane 周期扫描
   窗口屏幕确认提示签名（屏幕实况是地面真相；提示字节在流中是间歇重绘，
-  尾部扫描会漏检），持续超阈值同样告警。
+  尾部扫描会漏检），持续在屏超过较短的驻留阈值即告警（默认 15s；① 默认
+  180s——共用一个阈值时确认框要挂满 180s 面板才翻「等待输入」）。签名 =
+  选择框选中项行「❯ 1.」（权限确认/提问选择/目录信任/计划退出等各类对话框
+  的共同形态，不随版本措辞变化）或确认文案短句，只看屏幕底部若干行
+  （对话框贴着输入框；转录内容里偶然出现的同句不计）。
 - cmd.exe 裸名解析被禁：psmux 进程链继承 MSYS 的 NoDefaultCurrentDirectory
   InExePath（安全默认），cwd 内 .cmd/.exe 不再按名解析（实证 9009）——
   bootstrap 先清除该变量，仓内不在 PATH 的本地 CLI 才能裸名启动。
@@ -53,8 +72,8 @@
   且应用未启用鼠标协议时滚轮归 psmux——进入 copy-mode 滚动 pane 历史
   （每格 3 行，可回溯上限 history-limit，出厂 2000 行），滚回底部或按 q
   退出；应用在备用屏或自带鼠标协议时滚轮转发给应用。start 显式置
-  mouse on（psmux 的 mouse 无独立会话级作用域，-t 设置等同全局，顺带
-  覆盖旧版遗留的 off）。注意：copy-mode 期间键盘归 copy-mode（输入不进
+  mouse on（会话选项按会话隔离，主会话与各模块会话逐一设置；同时覆盖
+  旧版 manager 遗留的 off）。注意：copy-mode 期间键盘归 copy-mode（输入不进
   CLI 输入框），须先按 q 或滚回底部；此期间 capture-pane 仍读实时屏幕
   （看护判据②不受影响）。键盘路径不变：C-b [ 进入 copy-mode。
 
@@ -72,6 +91,9 @@ Python 形态特有（由早期 bash 单文件版迁移而来）：
   阻塞（P4 摩擦点）。
 - 面板崩溃兜底：非终态 + 窗口消失时由面板写 failed（与 wait 幂等共存，
   先落终态者生效；dev-stop「先 aborted 后杀窗」保证不被误判）。
+- 编排者行看护：编排者窗口无 output.log（不挂 pipe-pane、不起 watch 进程），
+  面板刷新时顺带抓屏（约 2 秒一次）按判据②识别确认框，连续在屏超驻留阈值
+  即显示「等待输入」并气泡一次；面板未运行期间不检测。
 """
 
 import ctypes
@@ -121,6 +143,15 @@ PIPESRC = j(RUNTIME, "pipe-receiver.sh")
 ORCH_WINDOW = "orchestrator"
 TERMINAL_STATUS = ("done", "aborted", "failed")
 
+# 会话归属标记：本脚本建的每个会话都挂此用户选项（值 = 项目目录指纹，
+# ASCII）。模块会话名形如 <会话>-<模块ID>，仅凭名字前缀无法与「恰好同名」
+# 的其他项目会话区分——带不上本项目标记的 <会话>-… 会话一律不认、不杀
+# （标记随会话存亡，无残留）。
+OPT_OWNER = "@cli-manager"
+OWNER = hashlib.md5(MDIR.encode("utf-8")).hexdigest()[:12]
+# list-windows -a 的输出格式：会话|窗口|归属标记值（用户选项须包在 #{} 内才展开）
+FMT_TARGETS = "#{session_name}|#{window_name}|#{" + OPT_OWNER + "}"
+
 
 def _int_env(name, default):
     try:
@@ -129,11 +160,17 @@ def _int_env(name, default):
         return default
 
 
-WATCH_SILENCE = _int_env("CLI_MANAGER_SILENCE", 180)   # 静默提醒阈值（秒）
+WATCH_SILENCE = _int_env("CLI_MANAGER_SILENCE", 180)            # 真静默提醒阈值（秒）
+PROMPT_DWELL = _int_env("CLI_MANAGER_PROMPT_DWELL", 15)          # 确认框在屏提醒阈值（秒）
 
-# 原生确认提示签名：Claude Code 权限/编辑/信任对话框的稳定前缀。其他 AI
-# CLI 的确认提示未收录签名，此类等待退化为仅真静默判据。
-PERM_SIGS = ("Do you want to", "Do you trust")
+# 原生确认/选择框签名（capture-pane 屏幕扫描）：选中项行「❯ 1.」是权限确认、
+# 提问选择、目录信任、计划退出等各类对话框的共同形态，不随 CLI 版本的措辞
+# 变化；文案短句作补充。只看屏幕底部 PROMPT_TAIL 行——对话框贴着输入框，
+# 转录内容里偶然出现的同句不计。其他 AI CLI 的确认提示未收录签名，此类等待
+# 退化为仅真静默判据。
+PERM_SIGS = ("Do you want to", "Do you trust", "Would you like")
+SELECTOR_RE = re.compile(r"^❯\s*\d+\.")
+PROMPT_TAIL = 20
 
 
 # ── 通用辅助 ────────────────────────────────────────────────────────────
@@ -305,18 +342,91 @@ def cut(s, w):
     return "".join(out) or "?"
 
 
-# ── 会话与窗口（存活判定唯一事实源 = list-windows）──────────────────────
+# ── 会话与窗口（存活判定唯一事实源 = list-windows -a）────────────────────
+#
+# 每个 CLI 一个独立会话：主会话 <会话> 只放编排者，模块 CLI 各占会话
+# <会话>-<模块ID>（窗口名仍 = 模块ID）。psmux 的「当前窗口」是会话级状态——
+# 同一会话挂多个控制台必然同屏，故按会话隔离。升级前派出的模块窗口仍在主
+# 会话内（旧结构），各路径按「先模块会话、后主会话」兼容。
+
+def sess_of(module):
+    """模块 CLI 的会话名：<会话>-<模块ID>（非 ASCII 字符替换为 -）。"""
+    return SESSION + "-" + re.sub(r"[^0-9A-Za-z_.-]", "-", module)
+
 
 def has_session():
     return psmux("has-session", "-t", SESSION).returncode == 0
 
 
-def list_windows():
-    """全部窗口名列表（会话不存在返回空表）。"""
-    res = psmux("list-windows", "-t", SESSION, "-F", "#{window_name}")
+def list_targets():
+    """本项目的窗口表 {会话名: {窗口名, …}}（会话不存在/无服务返回空表）。
+    psmux 3.4.0 每会话一个服务进程，list-windows -a 跨会话枚举；只收主会话
+    与带本项目归属标记的 <会话>-… 会话，其他项目的会话不进表。"""
+    res = psmux("list-windows", "-a", "-F", FMT_TARGETS)
+    out = {}
     if res.returncode != 0:
-        return []
-    return res.stdout.split()
+        return out
+    for ln in res.stdout.splitlines():
+        parts = ln.rstrip("\r").split("|", 2)
+        if len(parts) != 3:
+            continue
+        sess, win, owner = parts
+        if sess == SESSION or (sess.startswith(SESSION + "-") and owner == OWNER):
+            out.setdefault(sess, set()).add(win)
+    return out
+
+
+def find_window(targets, win):
+    """窗口 win 所在的本项目会话名（模块会话优先，其次主会话内的旧结构
+    窗口）；不存在返回空串。"""
+    for sess in (sess_of(win), SESSION):
+        if win in targets.get(sess, ()):
+            return sess
+    return ""
+
+
+def focus_window(sess, win):
+    """把会话的当前窗口落到 win。仅主会话内的旧结构窗口需要（attach 不落
+    指定窗口）；模块会话单窗口，attach 即达。"""
+    if sess == SESSION:
+        psmux("select-window", "-t", f"{SESSION}:{win}")
+
+
+def set_session_ui(sess, status_left):
+    """会话级界面选项（会话选项按会话隔离，逐会话设置）：ASCII 状态栏 +
+    显式开启鼠标捕获（须 psmux ≥ 3.4.0）——滚轮在 pane 主屏归 psmux，进入
+    copy-mode 滚动 pane 历史，不再被转成方向键注入 CLI 输入框；同时覆盖
+    旧版 manager 遗留的 off。"""
+    psmux("set-option", "-t", sess, "status-left", status_left)
+    psmux("set-option", "-t", sess, "status-right", " mgr: status | attach  %H:%M ")
+    psmux("set-option", "-t", sess, "status-right-length", "60")
+    psmux("set-option", "-t", sess, "mouse", "on")
+
+
+def session_size():
+    """主会话当前窗口尺寸（宽, 高）——模块会话的初始尺寸取此值：无客户端
+    接入时 CLI 即按它渲染，接入后随客户端重设。取不到回退 psmux 默认 120x30。"""
+    r = psmux("list-windows", "-t", SESSION, "-F", "#{window_width} #{window_height}")
+    try:
+        w, h = r.stdout.split()[:2]
+        return int(w), int(h)
+    except (ValueError, IndexError):
+        return 120, 30
+
+
+def prompt_on_screen(text):
+    """抓屏文本中是否挂着原生确认/选择框（见 PERM_SIGS / SELECTOR_RE 注释）。"""
+    lines = [ln.strip() for ln in text.splitlines()]
+    tail = [ln for ln in lines if ln][-PROMPT_TAIL:]
+    return (any(SELECTOR_RE.match(ln) for ln in tail)
+            or any(sig in ln for ln in tail for sig in PERM_SIGS))
+
+
+def window_prompt(sess, win):
+    """抓屏判断窗口是否挂着原生确认/选择框。窗口不在/捕获失败按无提示
+    处理（崩溃判定归 wait 与面板）。"""
+    r = psmux("capture-pane", "-t", f"{sess}:{win}", "-p")
+    return r.returncode == 0 and prompt_on_screen(r.stdout)
 
 
 # ── state 读写（key=value；完成事实的唯一来源）──────────────────────────
@@ -414,8 +524,12 @@ def start_core():
         fresh = True
         msgs.append(f"[manager] 已创建 psmux 会话 {SESSION}")
 
+    # 归属标记（幂等）：主会话按会话名归属，挂标记只为与本脚本的会话模型
+    # 一致——本脚本建的会话一律可由 @cli-manager 辨认出处
+    psmux("set-option", "-t", SESSION, OPT_OWNER, OWNER)
+
     # orchestrator 窗口（幂等：已存在不重建——保留进行中的编排会话）
-    if ORCH_WINDOW not in list_windows():
+    if ORCH_WINDOW not in list_targets().get(SESSION, ()):
         if psmux("new-window", "-t", SESSION, "-n", ORCH_WINDOW, "-c", MDIR,
                  "-d", "--", f"cmd.exe /c {orchshort}").returncode != 0:
             raise RuntimeError("创建 orchestrator 窗口失败")
@@ -426,14 +540,8 @@ def start_core():
     if fresh:
         psmux("kill-window", "-t", f"{SESSION}:0")
 
-    # 状态栏（ASCII，规避编码链路问题）
-    psmux("set-option", "-t", SESSION, "status-left", f"[{SESSION}]")
-    psmux("set-option", "-t", SESSION, "status-right", " mgr: status | attach  %H:%M ")
-    psmux("set-option", "-t", SESSION, "status-right-length", "60")
-    # 显式开启鼠标捕获（须 psmux ≥ 3.4.0）：滚轮在 pane 主屏归 psmux——进入
-    # copy-mode 滚动 pane 历史，不再被转成方向键注入 CLI 输入框；同时覆盖
-    # 旧版 manager 遗留的全局 mouse off
-    psmux("set-option", "-t", SESSION, "mouse", "on")
+    # 状态栏（ASCII，规避编码链路问题）+ 滚轮
+    set_session_ui(SESSION, f"[{SESSION}]")
 
     msgs.append(f"[manager] 会话 {SESSION} 就绪（psmux 托管；关窗/关终端不影响窗口内进程）")
     return msgs
@@ -462,11 +570,13 @@ def cmd_status(argv):
     def row(*cells):
         return "".join(pad(str(c), w) for c, w in zip(cells, widths))
 
-    wins = list_windows()
+    wins = list_targets()
     print(row("WINDOW", "MODULE", "TASK", "DISPATCH", "STATUS", "ALIVE") + "SILENCE")
-    # 编排者窗口行
-    print(row(ORCH_WINDOW, "-", "-", "-", "-",
-              "yes" if ORCH_WINDOW in wins else "no") + "-")
+    # 编排者窗口行（无 state 文件：存活看窗口；STATUS 仅在屏幕挂着确认框时提示）
+    orch_alive = ORCH_WINDOW in wins.get(SESSION, ())
+    print(row(ORCH_WINDOW, "-", "-", "-",
+              "waiting-input" if orch_alive and window_prompt(SESSION, ORCH_WINDOW) else "-",
+              "yes" if orch_alive else "no") + "-")
     # 各派发行
     if not os.path.isdir(DISPATCH):
         return
@@ -481,25 +591,27 @@ def cmd_status(argv):
         out = j(d, "output.log")
         silence = f"{now() - int(os.path.getmtime(out))}s" if os.path.isfile(out) else "-"
         print(row(win, module, cut(task, 25), name, st,
-                  "yes" if win in wins else "no") + silence)
+                  "yes" if find_window(wins, win) else "no") + silence)
 
 
 def cmd_attach(argv):
     if not argv:
         die("用法: python manager.py attach <orchestrator|模块ID>")
     target = argv[0]
-    if not has_session():
-        die("psmux 会话不存在，先: python manager.py start")
-    if target not in list_windows():
-        die(f"窗口不存在: {target}（python manager.py status 查看）")
-    # attach 只认会话目标（实证不落 sess:win）：select-window 先切会话当前
-    # 窗口；psmux 客户端内即完成切换（已开客户端实时跟随），客户端外新 attach。
-    if psmux("select-window", "-t", f"{SESSION}:{target}").returncode != 0:
-        die("select-window 失败")
-    if not (os.environ.get("TMUX") or os.environ.get("PSMUX")):
-        r = subprocess.run(["psmux", "attach", "-t", SESSION])
-        sys.exit(r.returncode)
-    print(f"[manager] 已切换到窗口 {target}")
+    sess = find_window(list_targets(), target)
+    if not sess:
+        die(f"窗口不存在: {target}（python manager.py status 查看；会话未启动先 start）")
+    if os.environ.get("TMUX") or os.environ.get("PSMUX"):
+        # psmux 客户端内执行：把当前客户端切到目标会话（客户端内再 attach 会
+        # 嵌套）；目标在主会话内时先落指定窗口
+        focus_window(sess, target)
+        psmux("switch-client", "-t", sess)
+        print(f"[manager] 已将当前客户端切到会话 {sess}")
+        return
+    focus_window(sess, target)
+    # 交互接入：继承本终端（不能用 capture_output / CREATE_NO_WINDOW）
+    r = subprocess.run(["psmux", "attach", "-t", sess])
+    sys.exit(r.returncode)
 
 
 def cmd_dev_start(argv):
@@ -525,8 +637,8 @@ def cmd_dev_start(argv):
         die(f"仓库目录不存在: {repo}")
     if not os.path.isfile(promptfile):
         die(f"提示词文件不存在: {promptfile}")
-    # 同模块窗口唯一（并发派发兜底）
-    if module in list_windows():
+    # 同模块窗口唯一（并发派发兜底；含升级前派出的主会话内旧结构窗口）
+    if find_window(list_targets(), module):
         die(f"模块 {module} 已有开发窗口（单模块单窗口约定）")
 
     dispatch_id = "dev-{}-{}-{}".format(
@@ -559,13 +671,33 @@ def cmd_dev_start(argv):
         f'work in Chinese."',
     ])
 
-    # 先开窗后写 state：存活判定以窗口为唯一事实源，state 先行会被判
-    # 「窗口未建」假崩溃（端到端实证教训）
-    if psmux("new-window", "-t", SESSION, "-n", module, "-c", repo, "-d", "--",
+    # 先建窗口后写 state：存活判定以窗口为唯一事实源，state 先行会被判
+    # 「窗口未建」假崩溃（端到端实证教训）。
+    # 模块 CLI 独占会话 <会话>-<模块ID>，两步建（new-session 不接受引导命令）：
+    # 建会话（自带默认 shell 初始窗口）→ 补建模块窗口 → 销毁默认窗口。初始
+    # 尺寸取主会话当前窗口。任一步失败即回收本次所建（会话 + 派发目录），
+    # 不留半成品。
+    msess = sess_of(module)
+    w, h = session_size()
+    if psmux("new-session", "-d", "-s", msess, "-c", repo,
+             "-x", str(w), "-y", str(h)).returncode != 0:
+        shutil.rmtree(d, ignore_errors=True)
+        die(f"psmux new-session 失败（会话 {msess}；若为残留会话: "
+            f"psmux kill-session -t {msess} 后重试）")
+    if psmux("set-option", "-t", msess, OPT_OWNER, OWNER).returncode != 0:
+        psmux("kill-session", "-t", msess)
+        shutil.rmtree(d, ignore_errors=True)
+        die(f"psmux set-option 失败（会话 {msess}）")
+    if psmux("new-window", "-t", msess, "-n", module, "-c", repo, "-d", "--",
              f"cmd.exe /c {shortpath_of(boot)}").returncode != 0:
+        psmux("kill-session", "-t", msess)
         shutil.rmtree(d, ignore_errors=True)
         die("psmux new-window 失败")
-    psmux("pipe-pane", "-t", f"{SESSION}:{module}",
+    # 清理 new-session 自带的默认初始窗口（会话刚建，它必为索引 0；非新建
+    # 路径绝不按索引销毁窗口）
+    psmux("kill-window", "-t", f"{msess}:0")
+    set_session_ui(msess, f"[{msess}]")
+    psmux("pipe-pane", "-t", f"{msess}:{module}",
           f'bash "{PIPESRC}" "{d}/output.log"')
 
     with open(state_file(dispatch_id), "w", encoding="utf-8", newline="\n") as f:
@@ -631,8 +763,9 @@ def cmd_wait(argv):
             print(f"[manager wait] {dispatch_id} {st}：{note}", file=sys.stderr)
             sys.exit(1)
         win = state_get(dispatch_id, "WINDOW")
-        if win and win not in list_windows():
-            # CLI 未写完成状态即退出（实证可靠）：置 failed 并唤醒；退出码=崩溃
+        if win and not find_window(list_targets(), win):
+            # CLI 未写完成状态即退出（窗口随会话一同消亡；实证可靠）：置 failed
+            # 并唤醒；退出码=崩溃
             state_set(dispatch_id, STATUS="failed",
                       NOTE="开发窗口消失（CLI 未上报完成即退出）")
             psmux("wait-for", "-S", dispatch_id)
@@ -650,10 +783,10 @@ def cmd_wait(argv):
 
 
 def dev_stop_module(module):
-    """先落终态再杀窗口：反序会留毫秒级竞态——等待方轮询到「窗口已亡 +
+    """先落终态再销毁窗口：反序会留毫秒级竞态——等待方轮询到「窗口已亡 +
     未终结」会把用户主动终止误判成崩溃落 failed；先落 aborted，等待方立即
-    按 abort 收敛（终态派发不动）。cmd_dev_stop 与面板 d 键共用；kill-window
-    失败抛 RuntimeError。"""
+    按 abort 收敛（终态派发不动）。cmd_dev_stop 与面板 d 键共用；销毁失败
+    抛 RuntimeError。"""
     msgs = []
     if os.path.isdir(DISPATCH):
         for name in sorted(os.listdir(DISPATCH)):
@@ -668,9 +801,21 @@ def dev_stop_module(module):
                 psmux("wait-for", "-S", name)
                 bubble(f"模块 {module} 已终止（{name}）")
                 msgs.append(f"[manager] {name} -> aborted")
-    if psmux("kill-window", "-t", f"{SESSION}:{module}").returncode != 0:
-        raise RuntimeError("kill-window 失败（窗口不存在？python manager.py status 查看）")
-    msgs.append(f"[manager] 模块 {module} 窗口已销毁")
+    sess = find_window(list_targets(), module)
+    if sess == SESSION:
+        # 升级前派出的旧结构窗口（在主会话内）：只杀窗口，主会话保留
+        ok = psmux("kill-window", "-t", f"{SESSION}:{module}").returncode == 0
+        what = "开发窗口（主会话内的旧结构，主会话保留）"
+    elif sess:
+        ok = psmux("kill-session", "-t", sess).returncode == 0
+        what = "CLI 会话"
+    else:
+        raise RuntimeError(f"模块 {module} 的 CLI 会话不存在"
+                           f"（python manager.py status 查看）")
+    if not ok:
+        raise RuntimeError(f"销毁模块 {module} 失败（会话 {sess}；"
+                           f"python manager.py status 查看）")
+    msgs.append(f"[manager] 模块 {module} 的{what}已销毁")
     return msgs
 
 
@@ -679,8 +824,6 @@ def cmd_dev_stop(argv):
     module = a.get("module")
     if not module:
         die("--module 必填")
-    if not has_session():
-        die("psmux 会话不存在")
     try:
         for m in dev_stop_module(module):
             print(m)
@@ -689,30 +832,38 @@ def cmd_dev_stop(argv):
 
 
 def cmd_stop(argv):
-    if not has_session():
+    # 只动本项目带归属标记的会话（主会话 + 各模块会话），逐个 kill-session；
+    # kill-server 是整个命名空间、会连带其他项目，本脚本不用。主会话可能已
+    # 随编排者退出而消亡（模块会话各自独立存活）——此时只剩模块会话可停
+    names = sorted(list_targets())
+    if not names:
         die("psmux 会话不存在")
-    print(f"[manager] 将销毁 psmux 会话 {SESSION}（全部窗口与 CLI 进程，含编排者）")
+    mods = [s for s in names if s != SESSION]
+    if SESSION in names:
+        print(f"[manager] 将销毁 psmux 会话 {SESSION}（编排者窗口与 CLI 进程）")
+    for s in mods:
+        print(f"[manager] 连带销毁模块 CLI 会话 {s}")
     reply = input("确认？输入 y 执行: ")
     if reply != "y":
         print("[manager] 已取消")
         return
-    if psmux("kill-session", "-t", SESSION).returncode != 0:
-        die("kill-session 失败")
-    print(f"[manager] 会话 {SESSION} 已销毁")
+    failed = [s for s in names if psmux("kill-session", "-t", s).returncode != 0]
+    for s in names:
+        print(f"[manager] 会话 {s} " + ("销毁失败（可能已不存在）" if s in failed
+                                       else "已销毁"))
+    if failed:
+        sys.exit(1)
 
 
 def _perm_prompt_on_screen(dispatch_id):
-    """开发者 CLI 窗口屏幕上是否挂着 Claude Code 原生确认提示（工具权限/
-    编辑批准/目录信任）。取屏幕实况而非字节流历史：确认提示的字节是间歇
-    重绘、可能早已滚出流尾部，而屏幕仍显示——capture-pane 是当前显示内容
-    的唯一地面真相。窗口不在/捕获失败按无提示处理（崩溃判定归 wait）。"""
+    """开发者 CLI 窗口屏幕上是否挂着原生确认/选择框（见 PERM_SIGS 注释）。
+    取屏幕实况而非字节流历史：提示的字节是间歇重绘、可能早已滚出流尾部，
+    而屏幕仍显示——capture-pane 是当前显示内容的唯一地面真相。窗口不在/
+    捕获失败按无提示处理（崩溃判定归 wait 与面板）。"""
     win = state_get(dispatch_id, "WINDOW")
     if not win:
         return False
-    r = psmux("capture-pane", "-t", f"{SESSION}:{win}", "-p")
-    if r.returncode != 0:
-        return False
-    return any(sig in r.stdout for sig in PERM_SIGS)
+    return window_prompt(sess_of(win), win) or window_prompt(SESSION, win)
 
 
 def cmd_watch(argv):
@@ -728,23 +879,24 @@ def cmd_watch(argv):
             die("--silence 须为秒数")
     out = j(DISPATCH, dispatch_id, "output.log")
     last = None
-    perm_since = None     # 确认提示首次在场时刻
-    perm_alerted = False  # 单次停滞只告警一次；提示离场后重新武装
+    perm_since = None     # 确认框首次在场时刻
+    perm_alerted = False  # 单次停滞只告警一次；确认框离场后重新武装
     while True:
         st = state_get(dispatch_id, "STATUS")
         if not st or st in TERMINAL_STATUS:
             sys.exit(0)
         if os.path.isfile(out):
             if _perm_prompt_on_screen(dispatch_id):
-                # 权限确认等待：spinner 使日志持续更新、mtime 判据对这类
-                # 等待永不触发，改以提示在屏幕持续存在时长为判据
+                # 原生确认/选择框在屏等待：spinner 使日志持续更新、真静默
+                # 判据对这类等待永不触发，改以确认框在屏持续时长为判据
+                # （阈值远短于真静默）
                 if perm_since is None:
                     perm_since = now()
                 elif (not perm_alerted and st == "running"
-                      and now() - perm_since >= silence):
+                      and now() - perm_since >= PROMPT_DWELL):
                     state_set(dispatch_id, STATUS="waiting-input", ALERTED="1")
                     module = state_get(dispatch_id, "MODULE") or ""
-                    bubble(f"模块 {module} 的 CLI 在等待权限批复已超 {silence}s"
+                    bubble(f"模块 {module} 的 CLI 在等待你的批复已超 {PROMPT_DWELL}s"
                            f"（切换: python manager.py attach {module} 批复后自动恢复）")
                     perm_alerted = True
             else:
@@ -759,7 +911,7 @@ def cmd_watch(argv):
                 elif st == "running" and now() - mtime >= silence:
                     state_set(dispatch_id, STATUS="waiting-input", ALERTED="1")
                     module = state_get(dispatch_id, "MODULE") or ""
-                    bubble(f"模块 {module} 已静默 {silence}s，可能在等待你的输入/审批"
+                    bubble(f"模块 {module} 已静默 {silence}s，可能在等待你的输入"
                            f"（切换: python manager.py attach {module}）")
                     last = mtime
         time.sleep(5)
@@ -845,18 +997,45 @@ def enable_vt():
     kernel32.SetConsoleMode(h, mode.value | 0x4)   # ENABLE_VIRTUAL_TERMINAL_PROCESSING
 
 
+_ORCH_SCAN = {"at": 0.0, "since": 0, "alerted": False}
+
+
+def orchestrator_waiting(alive):
+    """编排者窗口是否停在其原生确认/选择框上（编排者无 output.log、无 watch
+    进程，看护由面板承担：刷新时顺带抓屏，限频约 2 秒一次）。对话框连续在屏
+    超驻留阈值即成立，并气泡一次（对话框离场后重新武装）。面板未运行期间
+    不检测。"""
+    if not alive:
+        _ORCH_SCAN.update(since=0, alerted=False)
+        return False
+    t = time.time()
+    if t - _ORCH_SCAN["at"] < 2:
+        return bool(_ORCH_SCAN["since"]) and t - _ORCH_SCAN["since"] >= PROMPT_DWELL
+    _ORCH_SCAN["at"] = t
+    if window_prompt(SESSION, ORCH_WINDOW):
+        if not _ORCH_SCAN["since"]:
+            _ORCH_SCAN["since"] = int(t)
+        elif not _ORCH_SCAN["alerted"] and t - _ORCH_SCAN["since"] >= PROMPT_DWELL:
+            _ORCH_SCAN["alerted"] = True
+            bubble("编排者在等待你的批复（Enter 接入编排者窗口答复）")
+    else:
+        _ORCH_SCAN.update(since=0, alerted=False)
+    return bool(_ORCH_SCAN["since"]) and t - _ORCH_SCAN["since"] >= PROMPT_DWELL
+
+
 def gather_rows():
     """面板数据：编排者行 + 全部派发行（按 STARTED 排序，含历史终态——与
     status 命令一致）。
 
     崩溃兜底（与 wait 幂等共存）：非终态 + 窗口从 list-windows 消失 → 面板
     写 STATUS=failed（附 NOTE）+ 气泡。双方都先查终态，先落终态者生效；
-    dev-stop「先 aborted 后杀窗」的顺序保证用户主动终止不被误判。"""
-    wins = list_windows()
+    dev-stop「先 aborted 后销毁」的顺序保证用户主动终止不被误判。"""
+    targets = list_targets()
+    orch_alive = ORCH_WINDOW in targets.get(SESSION, ())
     rows = [{
         "kind": "orchestrator", "sid": ORCH_WINDOW, "name": ORCH_WINDOW,
-        "alive": ORCH_WINDOW in wins, "st": {}, "silence": -1,
-        "started": "0", "note": "",
+        "alive": orch_alive, "waiting": orchestrator_waiting(orch_alive),
+        "st": {}, "silence": -1, "started": "0", "note": "",
     }]
     if os.path.isdir(DISPATCH):
         for name in os.listdir(DISPATCH):
@@ -867,10 +1046,12 @@ def gather_rows():
             if not st:
                 continue
             win = st.get("WINDOW", "")
-            alive = bool(win) and win in wins
+            sess = find_window(targets, win)
+            alive = bool(sess)
             note = st.get("NOTE", "")
-            if st.get("STATUS") in ("running", "waiting-input") and win and win not in wins:
-                # CLI 未上报完成即退出：兜底落 failed（wait 不在跑时由面板承担）
+            if st.get("STATUS") in ("running", "waiting-input") and win and not sess:
+                # CLI 未上报完成即退出（窗口随会话消亡）：兜底落 failed
+                # （wait 不在跑时由面板承担）
                 state_set(name, STATUS="failed",
                           NOTE="开发窗口消失（CLI 未上报完成即退出）")
                 st = read_state_all(name)
@@ -882,7 +1063,7 @@ def gather_rows():
             rows.append({
                 "kind": "dispatch", "sid": name, "sdir": d, "st": st,
                 "module": st.get("MODULE", "?"), "task": st.get("TASK", "") or "-",
-                "status": st.get("STATUS", "?"), "alive": alive,
+                "status": st.get("STATUS", "?"), "alive": alive, "sess": sess,
                 "silence": silence, "note": note, "started": st.get("STARTED", "0"),
             })
     rows.sort(key=lambda r: (r.get("started", "0"), r.get("sid", "")))
@@ -892,6 +1073,8 @@ def gather_rows():
 def row_hint(r):
     """选中行的上下文提示行。"""
     if r["kind"] == "orchestrator":
+        if r.get("waiting"):
+            return "▶ 编排者正在等待你的批复 → Enter 接入编排者窗口答复"
         if r["alive"]:
             return "▶ 编排者窗口运行中 → Enter 接入（Claude Code，唯一 AI 入口；关窗任务继续）"
         return "▶ 编排者窗口未运行 → Enter 拉起并接入（幂等，保留既有会话）"
@@ -921,7 +1104,12 @@ def build_frame(rows, sel, flash):
     for i, r in enumerate(rows):
         sel_mark = "▶ " if i == sel else "  "
         if r["kind"] == "orchestrator":
-            text, color = ("运行中", 32) if r["alive"] else ("未运行", 90)
+            if not r["alive"]:
+                text, color = "未运行", 90
+            elif r.get("waiting"):
+                text, color = STATUS_TEXT["waiting-input"]
+            else:
+                text, color = "运行中", 32
             row = pad(sel_mark + r["name"], 34) + pad("-", 12) + pad("-", 16)
         else:
             text, color = STATUS_TEXT.get(r["status"], (r["status"], 90))
@@ -957,12 +1145,15 @@ def build_frame(rows, sel, flash):
         L.append(cut(f"  {flash}", width))
     L.append(cut(f"  运行时目录: {RUNTIME}", width))
     L.append("═" * width)
-    return "\x1b[H" + "\n".join(L) + "\x1b[0J"
+    # 每行先整行擦除再写：帧内各行只是覆盖，末尾 \x1b[0J 只清帧以下——某行
+    # 变短时（如提示行由「运行中 → …」切到「正在等待你的批复 → …」）旧行的
+    # 尾巴会留在屏上
+    return "\x1b[H" + "\n".join("\x1b[2K" + ln for ln in L) + "\x1b[0J"
 
 
 def enter_session(r):
-    """Enter 双分支：非终态且窗口存活 → select-window + 新控制台窗口 attach
-    （打开的就是 CLI 自己的原生界面）；终态/窗口已亡 → 新控制台窗口跑 view
+    """Enter 双分支：非终态且窗口存活 → 新控制台窗口 attach 到该 CLI 自己的
+    会话（打开的就是 CLI 的原生界面）；终态/窗口已亡 → 新控制台窗口跑 view
     查看日志流。编排者行未运行 → start_core 幂等拉起后接入（面板是运维台，
     start 是零决策幂等命令，一键恢复）。start 标题须含空格（否则被当作待
     执行文件名，实证）。"""
@@ -984,15 +1175,16 @@ def enter_session(r):
         return ("已拉起编排者并接入新窗口（编排者将执行冷启动恢复）" if relaunched
                 else "已接入编排者窗口（claude 自己的界面；关闭窗口任务继续）")
     win = r["st"].get("WINDOW", "")
-    if r["status"] not in TERMINAL_STATUS and win:
-        if psmux("select-window", "-t", f"{SESSION}:{win}").returncode == 0:
-            subprocess.Popen(
-                ["cmd", "/c", "start", f"CLI会话 {sid}",
-                 "psmux", "attach", "-t", SESSION],
-                creationflags=0x08000000,
-            )
-            return "已接入 psmux 原生窗口（CLI 自己的界面；关闭窗口任务继续）"
-        # 窗口已不在（kill/崩溃）：回退日志流查看窗口
+    sess = find_window(list_targets(), win)
+    if r["status"] not in TERMINAL_STATUS and sess:
+        focus_window(sess, win)
+        subprocess.Popen(
+            ["cmd", "/c", "start", f"CLI会话 {sid}",
+             "psmux", "attach", "-t", sess],
+            creationflags=0x08000000,
+        )
+        return "已接入 psmux 原生窗口（CLI 自己的界面；关闭窗口任务继续）"
+    # 窗口已不在（kill/崩溃）：回退日志流查看窗口
     subprocess.Popen(
         ["cmd", "/c", "start", f"CLI会话 {sid}",
          sys.executable, "-X", "utf8", MANAGER_ABS, "view", sid],
@@ -1002,16 +1194,25 @@ def enter_session(r):
 
 
 def purge_terminal(rows):
-    """清理已结束派发：先收残留窗口再删目录（dev-done 后窗口不自动消失，
-    先删记录会让窗口成孤儿）；编排者行不动。注意：x 会删除派发目录（含
-    result.md 记录），按键前请确认（不可恢复）。"""
+    """清理已结束派发：删派发目录（含 result.md 记录，不可恢复），并回收其
+    仍残留的 CLI 会话（dev-done 后 CLI 窗口不自动消失，只删记录会让它成
+    孤儿）。窗口按模块 ID 归属——同模块若还有未结束的派发，残留会话归它
+    占用（旧记录与它同名），只删记录、绝不动该会话；编排者行不动。"""
+    live = {r["st"].get("WINDOW", "") for r in rows
+            if r["kind"] == "dispatch" and r["status"] not in TERMINAL_STATUS}
+    targets = list_targets()
     n = 0
     for r in rows:
         if r["kind"] != "dispatch" or r["status"] not in TERMINAL_STATUS:
             continue
         win = r["st"].get("WINDOW", "")
-        if win:
+        sess = find_window(targets, win) if win and win not in live else ""
+        if sess == SESSION:
+            # 升级前派出的旧结构窗口（在主会话内）：只杀窗口，主会话保留
             psmux("kill-window", "-t", f"{SESSION}:{win}")
+        elif sess:
+            psmux("kill-session", "-t", sess)
+            targets.pop(sess, None)
         shutil.rmtree(r["sdir"], ignore_errors=True)
         n += 1
     return f"已清理 {n} 条已结束派发记录" if n else "没有可清理的已结束派发"
@@ -1093,28 +1294,31 @@ def tui(selftest_secs=None):
 
 USAGE = """用法: python manager.py <命令> [参数]（无参数 = TUI 面板，PowerShell/cmd 运行）
 
-  start [--no-attach]     启动/接入：确保 psmux 会话与编排者窗口，
-                          最后 attach 当前终端（--no-attach 仅就绪不接入）
+  start [--no-attach]     启动/接入：确保主会话与编排者窗口就绪，
+                          最后 attach 当前终端到主会话（--no-attach 仅就绪不接入）
   status                  全部窗口与派发状态一览（状态/存活/静默时长）
-  attach <目标>           切换到 orchestrator 或模块窗口
+  attach <目标>           接入 orchestrator 或模块 CLI 的会话（各 CLI 独立会话；
+                          在 psmux 客户端内执行 = 把当前客户端切过去）
   view <派发ID>           只读查看某派发输出日志流（终态后打印 result.md，停留等回车再关窗）
   dev-start --module <id> --repo <绝对路径> --cmd "<CLI启动命令>"
            --prompt-file <绝对路径> --task <任务编号>
-                          派发开发者 CLI（输出派发ID）
+                          派发开发者 CLI（独占会话 <会话>-<模块ID>；输出派发ID）
   dev-done --dispatch <派发ID> [--result-file <绝对路径>]
                           开发者 CLI 上报完成
   wait --dispatch <派发ID> [--timeout <秒>]
                           阻塞等待某派发终结；退出码 0=done 1=failed/aborted
                           2=崩溃(窗口消失未上报) 3=state丢失 4=超时
-  dev-stop --module <id>  销毁某模块开发窗口（state 置 aborted）
-  stop                    销毁整个 psmux 会话（确认后）
+  dev-stop --module <id>  销毁某模块的 CLI 会话（state 置 aborted）
+  stop                    销毁本项目的全部 psmux 会话（确认后）
   watch --dispatch <派发ID> [--silence <秒>]
-                          静默看护（dev-start 自动后台拉起）
+                          看护（dev-start 自动后台拉起）：原生确认框在屏超
+                          驻留阈值、或真静默超 --silence → 提醒并置等待输入
   --selftest <秒>         面板无头渲染冒烟（不读键，到时自动退）
 
 面板按键: ↑/↓ 选择  Enter=接入运行中窗口/查看已结束日志  d=终止选中
           x=清理已结束  q=退出（退出面板不影响会话）
-环境变量: CLI_MANAGER_SILENCE=<秒> 静默提醒阈值（默认 180）"""
+环境变量: CLI_MANAGER_SILENCE=<秒> 真静默提醒阈值（默认 180）
+          CLI_MANAGER_PROMPT_DWELL=<秒> 确认框在屏提醒阈值（默认 15）"""
 
 
 def main():
