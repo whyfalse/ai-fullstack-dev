@@ -97,6 +97,10 @@ Python 形态特有（由早期 bash 单文件版迁移而来）：
 - 编排者行看护：编排者窗口无 output.log（不挂 pipe-pane、不起 watch 进程），
   面板刷新时顺带抓屏（约 2 秒一次）按判据②识别确认框，连续在屏超驻留阈值
   即显示「等待输入」并气泡一次；面板未运行期间不检测。
+- 退出/终止二次确认：开发者 CLI 在 dev-done 后停在交互界面不自行退出，窗口
+  会一直留着；q 先弹确认——y 仅退面板（照跑会话数一并显示），x 先按 x 键
+  口径清理已结束的 CLI 窗口再退（可清理数一并显示，为 0 不列该选项），编排者
+  与运行中窗口任何选项都不动（整体下线走 stop）；d 终止运行中 CLI 须按 y。
 """
 
 import ctypes
@@ -1109,12 +1113,14 @@ def row_hint(r):
     return "▶ 开发中 → Enter 接入 psmux 原生窗口（关闭窗口任务继续）"
 
 
-def build_frame(rows, sel, flash):
+def build_frame(rows, sel, flash, confirm=None):
+    """一帧面板。confirm 为二次确认态：'quit'（退出确认，含照跑/可清理计数）
+    或 ('stop', 模块ID)（d 终止确认）；渲染在闪示行之下、运行时目录之上。"""
     width = shutil.get_terminal_size((100, 30)).columns
     L = []
     L.append("═" * width)
     L.append(f"  CLI 会话管理面板 · {SESSION}（派发由编排者负责，面板为监控/运维台）")
-    L.append("  ↑/↓ 选择  Enter=接入运行中窗口/查看已结束日志  d=终止选中  x=清理已结束  q=退出")
+    L.append("  ↑/↓ 选择  Enter=接入运行中窗口/查看已结束日志  d=终止选中(确认)  x=清理已结束  q=退出(确认)")
     L.append("─" * width)
     header = (pad("  目标", 34) + pad("模块", 12) + pad("任务", 16)
               + pad("状态", 12) + pad("窗口", 10) + "静默")
@@ -1164,6 +1170,20 @@ def build_frame(rows, sel, flash):
             L.append(cut(f"  备注: {r['note']}", width))
     if flash:
         L.append(cut(f"  {flash}", width))
+    if confirm == "quit":
+        keep, stale = quit_summary(rows)
+        L.append("─" * width)
+        L.append(cut("  确认退出面板？", width))
+        opts = (f"  y=退出（{keep} 个会话照跑）" if keep else "  y=退出（无运行中会话）")
+        if stale:
+            opts += f"   x=清理 {stale} 个已结束的 CLI 窗口后退出"
+        opts += "   Esc=取消"
+        L.append("\x1b[7m" + cut(opts, width - 1) + "\x1b[0m")
+    elif confirm and confirm[0] == "stop":
+        L.append("─" * width)
+        L.append(cut(f"  确认终止模块 {confirm[1]} 的 CLI 会话？"
+                     f"（运行中的开发者 CLI 会被销毁，state 置 aborted）", width))
+        L.append("\x1b[7m" + cut("  y=终止   Esc=取消", width - 1) + "\x1b[0m")
     L.append(cut(f"  运行时目录: {RUNTIME}", width))
     L.append("═" * width)
     # 每行先整行擦除再写：帧内各行只是覆盖，末尾 \x1b[0J 只清帧以下——某行
@@ -1239,9 +1259,26 @@ def purge_terminal(rows):
     return f"已清理 {n} 条已结束派发记录" if n else "没有可清理的已结束派发"
 
 
+def quit_summary(rows):
+    """退出确认的计数（口径同 purge_terminal）：keep = 退出后照跑的会话数
+    （编排者窗口存活 + 非终态且窗口存活的派发）；stale = 可顺带回收的已结束
+    CLI 窗口数（终态、窗口仍在、且未被同模块运行中派发占用；按窗口去重）。"""
+    live = {r["st"].get("WINDOW", "") for r in rows
+            if r["kind"] == "dispatch" and r["status"] not in TERMINAL_STATUS}
+    keep = sum(1 for r in rows if r["kind"] == "orchestrator" and r["alive"])
+    keep += sum(1 for r in rows if r["kind"] == "dispatch"
+                and r["status"] not in TERMINAL_STATUS and r["alive"])
+    stale = {r["st"].get("WINDOW", "") for r in rows
+             if r["kind"] == "dispatch" and r["status"] in TERMINAL_STATUS
+             and r["alive"] and r["st"].get("WINDOW", "")
+             and r["st"].get("WINDOW", "") not in live}
+    return keep, len(stale)
+
+
 def tui(selftest_secs=None):
-    """TUI 面板主循环：0.5s 整帧重绘；↑/↓ 选择、Enter 接入/查看、d 终止、
-    x 清理、q 退出（q 仅退出面板，真实会话照跑——psmux 语义）。"""
+    """TUI 面板主循环：0.5s 整帧重绘；↑/↓ 选择、Enter 接入/查看、d 终止（y 确认）、
+    x 清理、q 退出（二次确认：y 仅退面板、真实会话照跑——psmux 语义；x 顺带
+    清理已结束的 CLI 窗口再退；编排者与运行中窗口任何选项都不动）。"""
     if selftest_secs is not None:
         os.environ["MANAGER_NO_NOTIFY"] = "1"
     elif not sys.stdout.isatty():
@@ -1253,6 +1290,8 @@ def tui(selftest_secs=None):
     sel = 0
     flash = None
     flash_until = 0.0
+    confirm = None        # 二次确认态：'quit'（q）或 ('stop', 模块ID)（d）；None = 无
+    exit_note = ""        # 退出时顺带清理的结果，退出提示里一并打印
     deadline = time.time() + selftest_secs if selftest_secs else None
     import msvcrt
 
@@ -1260,8 +1299,8 @@ def tui(selftest_secs=None):
         while True:
             rows = gather_rows()
             sel = max(0, min(sel, len(rows) - 1)) if rows else 0
-            print(build_frame(rows, sel, flash if time.time() < flash_until else None),
-                  flush=True)
+            print(build_frame(rows, sel, flash if time.time() < flash_until else None,
+                              confirm), flush=True)
 
             t0 = time.time()
             while time.time() - t0 < 0.5:
@@ -1273,11 +1312,32 @@ def tui(selftest_secs=None):
                 if msvcrt.kbhit():
                     ch = msvcrt.getwch()
                     if ch in ("\x00", "\xe0"):
-                        ch = msvcrt.getwch()
-                        if ch == "H":
+                        ch2 = msvcrt.getwch()
+                        if confirm:
+                            confirm = None
+                            break
+                        if ch2 == "H":
                             sel = max(0, sel - 1)
-                        elif ch == "P":
+                        elif ch2 == "P":
                             sel = sel + 1
+                    elif confirm:
+                        # 二次确认态：只认提示行列出的键，其余（含 Esc、方向键）一律取消
+                        if confirm == "quit":
+                            if ch in ("y", "Y"):
+                                raise KeyboardInterrupt
+                            if ch in ("x", "X"):
+                                exit_note = purge_terminal(rows)
+                                raise KeyboardInterrupt
+                        elif ch in ("y", "Y"):
+                            module = confirm[1]
+                            try:
+                                dev_stop_module(module)
+                                flash = f"已终止模块 {module}"
+                            except RuntimeError as e:
+                                flash = str(e)
+                            flash_until = time.time() + 4
+                        confirm = None
+                        break
                     elif ch == "\r":
                         if rows:
                             flash = enter_session(rows[sel])
@@ -1287,26 +1347,26 @@ def tui(selftest_secs=None):
                             r = rows[sel]
                             if r["kind"] != "dispatch":
                                 flash = "编排者窗口不能用 d 终止（整体下线: python manager.py stop）"
+                                flash_until = time.time() + 4
                             elif r["status"] in TERMINAL_STATUS:
                                 flash = "该派发已结束（x 可清理记录）"
+                                flash_until = time.time() + 4
                             else:
-                                module = r["st"].get("MODULE", "")
-                                try:
-                                    dev_stop_module(module)
-                                    flash = f"已终止模块 {module}"
-                                except RuntimeError as e:
-                                    flash = str(e)
-                            flash_until = time.time() + 4
+                                confirm = ("stop", r["st"].get("MODULE", ""))
+                                break
                     elif ch in ("x", "X"):
                         flash = purge_terminal(rows)
                         flash_until = time.time() + 4
                     elif ch in ("q", "Q"):
-                        raise KeyboardInterrupt
+                        confirm = "quit"
+                        break
     except KeyboardInterrupt:
         pass
     finally:
         # 退出面板：会话与窗口在 psmux 后台继续运行（psmux 语义）
         print("\x1b[?25h\x1b[0m\x1b[2J\x1b[H", end="")
+        if exit_note:
+            print(exit_note)
         print(f"已退出管理面板（会话与窗口在 psmux 后台继续运行，重开面板: "
               f"python manager.py）。运行时目录: {RUNTIME}")
 
@@ -1336,8 +1396,9 @@ USAGE = """用法: python manager.py <命令> [参数]（无参数 = TUI 面板�
                           驻留阈值、或真静默超 --silence → 提醒并置等待输入
   --selftest <秒>         面板无头渲染冒烟（不读键，到时自动退）
 
-面板按键: ↑/↓ 选择  Enter=接入运行中窗口/查看已结束日志  d=终止选中
-          x=清理已结束  q=退出（退出面板不影响会话）
+面板按键: ↑/↓ 选择  Enter=接入运行中窗口/查看已结束日志  d=终止选中（y 确认）
+          x=清理已结束  q=退出（二次确认：y 退面板不影响会话 / x 清理已结束
+          的 CLI 窗口后退 / 其他键取消）
 环境变量: CLI_MANAGER_SILENCE=<秒> 真静默提醒阈值（默认 180）
           CLI_MANAGER_PROMPT_DWELL=<秒> 确认框在屏提醒阈值（默认 15）"""
 
