@@ -91,6 +91,9 @@ Python 形态特有（由早期 bash 单文件版迁移而来）：
   阻塞（P4 摩擦点）。
 - 面板崩溃兜底：非终态 + 窗口消失时由面板写 failed（与 wait 幂等共存，
   先落终态者生效；dev-stop「先 aborted 后杀窗」保证不被误判）。
+- result.md 持久化：dev-done 收到 --result-file 即复制到 .cli-manager/results/
+  <派发ID>.md（state RESULT 指向持久化路径），面板 x 清理派发目录时开发摘要
+  不丢；复制失败只告警、退回原路径，不阻塞 done。
 - 编排者行看护：编排者窗口无 output.log（不挂 pipe-pane、不起 watch 进程），
   面板刷新时顺带抓屏（约 2 秒一次）按判据②识别确认框，连续在屏超驻留阈值
   即显示「等待输入」并气泡一次；面板未运行期间不检测。
@@ -139,6 +142,7 @@ else:
 
 RUNTIME = j(MDIR, ".cli-manager")
 DISPATCH = j(RUNTIME, "dispatch")
+RESULTS = j(RUNTIME, "results")      # result.md 持久化位置（按派发ID 命名，清理不删）
 PIPESRC = j(RUNTIME, "pipe-receiver.sh")
 ORCH_WINDOW = "orchestrator"
 TERMINAL_STATUS = ("done", "aborted", "failed")
@@ -731,7 +735,24 @@ def cmd_dev_done(argv):
         die(f"派发已终结（{st}），不能上报完成: {dispatch_id}")
     module = state_get(dispatch_id, "MODULE") or ""
     resultfile = winpath_of(a["resultfile"]) if a.get("resultfile") else ""
-    state_set(dispatch_id, STATUS="done", RESULT=resultfile, ALERTED="0")
+    # result.md 持久化：复制到 results/<派发ID>.md，面板 x 清理派发目录时摘要不丢
+    # （开发摘要的唯一持久落点）。持久化失败不阻塞 done——开发已完成，摘要缺失
+    # 不算失败，退回原路径并告警。
+    persisted = ""
+    if resultfile:
+        if os.path.isfile(resultfile):
+            try:
+                os.makedirs(RESULTS, exist_ok=True)
+                persisted = j(RESULTS, f"{dispatch_id}.md")
+                shutil.copyfile(resultfile, persisted)
+            except OSError as e:
+                print(f"[manager] result.md 持久化失败（{e}），保留原路径",
+                      file=sys.stderr)
+                persisted = ""
+        else:
+            print(f"[manager] result-file 不存在: {resultfile}（未持久化摘要）",
+                  file=sys.stderr)
+    state_set(dispatch_id, STATUS="done", RESULT=persisted or resultfile, ALERTED="0")
     psmux("wait-for", "-S", dispatch_id)
     bubble(f"模块 {module} 任务完成（{dispatch_id}）")
     print(f"[manager] {dispatch_id} -> done")
@@ -937,7 +958,7 @@ def cmd_view(argv):
     if not os.path.isdir(d):
         die(f"派发不存在: {dispatch_id}")
     out = j(d, "output.log")
-    result = j(d, "result.md")
+    result = state_get(dispatch_id, "RESULT") or j(d, "result.md")
     pos = 0
     last_status = state_get(dispatch_id, "STATUS")
     print(f"[manager view] 派发 {dispatch_id}"
@@ -1194,10 +1215,10 @@ def enter_session(r):
 
 
 def purge_terminal(rows):
-    """清理已结束派发：删派发目录（含 result.md 记录，不可恢复），并回收其
-    仍残留的 CLI 会话（dev-done 后 CLI 窗口不自动消失，只删记录会让它成
-    孤儿）。窗口按模块 ID 归属——同模块若还有未结束的派发，残留会话归它
-    占用（旧记录与它同名），只删记录、绝不动该会话；编排者行不动。"""
+    """清理已结束派发：删派发目录（result.md 已在 dev-done 时持久化到 results/，
+    不受影响），并回收其仍残留的 CLI 会话（dev-done 后 CLI 窗口不自动消失，只删
+    记录会让它成孤儿）。窗口按模块 ID 归属——同模块若还有未结束的派发，残留会话
+    归它占用（旧记录与它同名），只删记录、绝不动该会话；编排者行不动。"""
     live = {r["st"].get("WINDOW", "") for r in rows
             if r["kind"] == "dispatch" and r["status"] not in TERMINAL_STATUS}
     targets = list_targets()
